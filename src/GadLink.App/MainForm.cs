@@ -38,6 +38,7 @@ public sealed class MainForm : Form
     private readonly SettingsStore _store = new();
     private readonly PeerLink _link;
     private readonly FileTransfer _files;
+    private readonly PhoneLink _phone = new();
     private readonly InputHooks _hooks = new();
     private EdgeSwitch? _edge;
 
@@ -62,6 +63,9 @@ public sealed class MainForm : Form
     private readonly Label _arrowLabel = new();
     private readonly Dictionary<EdgePosition, Button> _positionButtons = new();
     private readonly TextBox _log = new();
+    private readonly TextBox _phonePairAddress = new();
+    private readonly TextBox _phonePairCode = new();
+    private readonly Label _touchpadUrl = new();
     private readonly NotifyIcon _tray = new();
     private readonly System.Windows.Forms.Timer _autoConnectTimer = new() { Interval = 5000 };
     private readonly System.Windows.Forms.Timer _edgeTimer = new() { Interval = 50 };
@@ -75,6 +79,7 @@ public sealed class MainForm : Form
     private Point _lastLocalPos;
     private bool _ctrlDown;
     private bool _altDown;
+    private bool _peerControllingMe;
     private bool _exiting;
 
     // Clipboard loop suppression
@@ -180,6 +185,7 @@ public sealed class MainForm : Form
         var phonePage = MakePage("hp");
         var devicesPage = MakePage("perangkat");
         var settingsPage = MakePage("pengaturan");
+        var guidePage = MakePage("panduan");
 
         var navButtons = new Dictionary<string, NavButton>();
         void AddNav(string key, string text, int y)
@@ -199,9 +205,10 @@ public sealed class MainForm : Form
         }
 
         AddNav("komputer", "Komputer", 104);
-        AddNav("hp", "HP  ·  segera", 154);
+        AddNav("hp", "HP", 154);
         AddNav("perangkat", "Perangkat", 204);
         AddNav("pengaturan", "Pengaturan", 254);
+        AddNav("panduan", "Panduan", 304);
         computersPage.Visible = true;
         navButtons["komputer"].Selected = true;
 
@@ -301,35 +308,73 @@ public sealed class MainForm : Form
             20, 178, 312));
         computersPage.Controls.Add(allowCard);
 
-        // ---------------- page: HP (segera) ----------------
+        // ---------------- page: HP ----------------
         phonePage.Controls.Add(PageTitle("HP",
-            "Cerminkan layar HP ke PC dan kendalikan dari sini, tanpa aplikasi pendamping."));
-        var phoneCard = Card(0, 78, 720, 300);
-        phoneCard.Controls.Add(new Label
+            "PC mengendalikan HP lewat mirror, HP mengendalikan PC lewat touchpad. Tanpa aplikasi pendamping."));
+        var mirrorCard = Card(0, 78, 720, 250);
+        mirrorCard.Controls.Add(CardTitle("PC mengendalikan HP (mirror)", 20, 14));
+        mirrorCard.Controls.Add(Hint(
+            "Sambungkan HP lewat USB, atau nyalakan Wireless debugging di HP " +
+            "(Pengaturan > Opsi pengembang), lalu pairing pakai IP:port + kode 6 digit dari HP.",
+            20, 44, 680));
+        var mirrorButton = new Button();
+        StylePrimary(mirrorButton, "Mulai mirror HP", 20, 92, 180);
+        mirrorButton.Click += async (_, _) => await _phone.StartMirrorAsync();
+        mirrorCard.Controls.Add(mirrorButton);
+        var stopMirrorButton = new Button();
+        StyleGhost(stopMirrorButton, "Berhenti", 212, 92, 120);
+        stopMirrorButton.Click += (_, _) => _phone.StopMirror();
+        mirrorCard.Controls.Add(stopMirrorButton);
+        mirrorCard.Controls.Add(SmallLabel("IP:port pairing dari HP", 20, 148));
+        StyleInput(_phonePairAddress, 20, 172, 200);
+        _phonePairAddress.PlaceholderText = "192.168.1.5:37123";
+        mirrorCard.Controls.Add(_phonePairAddress);
+        mirrorCard.Controls.Add(SmallLabel("Kode pairing", 236, 148));
+        StyleInput(_phonePairCode, 236, 172, 120);
+        _phonePairCode.PlaceholderText = "123456";
+        mirrorCard.Controls.Add(_phonePairCode);
+        var pairButton = new Button();
+        StylePrimary(pairButton, "Pairing HP", 372, 172, 140);
+        pairButton.Click += async (_, _) =>
         {
-            Text = "▯",
-            Font = new Font("Segoe UI", 90f),
-            ForeColor = Theme.Accent,
-            Location = new Point(60, 40),
-            Size = new Size(140, 160),
-            TextAlign = ContentAlignment.MiddleCenter,
-            BackColor = Theme.Card,
-        });
-        phoneCard.Controls.Add(new Label
+            var result = await _phone.PairPhoneAsync(
+                _phonePairAddress.Text.Trim(), _phonePairCode.Text.Trim());
+            Log("Pairing HP: " + result);
+        };
+        mirrorCard.Controls.Add(pairButton);
+        phonePage.Controls.Add(mirrorCard);
+
+        var touchCard = Card(0, 344, 720, 220);
+        touchCard.Controls.Add(CardTitle("HP mengendalikan PC (touchpad)", 20, 14));
+        touchCard.Controls.Add(Hint(
+            "Nyalakan, lalu buka alamatnya di browser HP (WiFi yang sama). " +
+            "Geser jari untuk gerakkan kursor, ketuk untuk klik, ketik untuk mengetik di PC.",
+            20, 44, 680));
+        var touchButton = new Button();
+        StylePrimary(touchButton, "Nyalakan touchpad", 20, 92, 200);
+        touchButton.Click += (_, _) =>
         {
-            Text = "Mirror HP datang di MVP 3",
-            Font = new Font("Segoe UI", 16f, FontStyle.Bold),
-            ForeColor = Theme.Text,
-            Location = new Point(230, 70),
-            AutoSize = true,
-            BackColor = Theme.Card,
-        });
-        phoneCard.Controls.Add(Hint(
-            "Rencananya: pairing POCO F7 lewat USB / wireless debugging, layar HP tampil di PC, " +
-            "klik dan ketik dari PC, clipboard ikut menyeberang. Selesai setelah MVP 1 (mouse+keyboard) " +
-            "dan MVP 2 (copy-paste file) terbukti mulus di PC dan laptopmu.",
-            230, 112, 440));
-        phonePage.Controls.Add(phoneCard);
+            if (_phone.TouchpadRunning)
+            {
+                _phone.StopTouchpad();
+                touchButton.Text = "Nyalakan touchpad";
+                _touchpadUrl.Text = "";
+            }
+            else
+            {
+                _phone.StartTouchpad();
+                touchButton.Text = "Matikan touchpad";
+                _touchpadUrl.Text = _phone.TouchpadUrl();
+            }
+        };
+        touchCard.Controls.Add(touchButton);
+        _touchpadUrl.Font = new Font("Consolas", 12f, FontStyle.Bold);
+        _touchpadUrl.ForeColor = Theme.Accent;
+        _touchpadUrl.Location = new Point(20, 148);
+        _touchpadUrl.Size = new Size(680, 28);
+        _touchpadUrl.BackColor = Theme.Card;
+        touchCard.Controls.Add(_touchpadUrl);
+        phonePage.Controls.Add(touchCard);
 
         // ---------------- page: Perangkat ----------------
         devicesPage.Controls.Add(PageTitle("Perangkat",
@@ -408,6 +453,27 @@ public sealed class MainForm : Form
         _log.BorderStyle = BorderStyle.FixedSingle;
         logCard.Controls.Add(_log);
         settingsPage.Controls.Add(logCard);
+
+
+        // ---------------- page: Panduan ----------------
+        guidePage.Controls.Add(PageTitle("Panduan",
+            "Cara menghubungkan PC, laptop, dan HP. Baca dari atas, ikuti urutannya."));
+        var guideCard = Card(0, 78, 720, 502);
+        var guideText = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Location = new Point(20, 16),
+            Size = new Size(680, 470),
+            Font = new Font("Segoe UI", 10f),
+            BackColor = Theme.InputBg,
+            ForeColor = Theme.Text,
+            BorderStyle = BorderStyle.FixedSingle,
+            Text = GuideText(),
+        };
+        guideCard.Controls.Add(guideText);
+        guidePage.Controls.Add(guideCard);
 
         // ---------------- tray ----------------
         try
@@ -634,7 +700,16 @@ public sealed class MainForm : Form
         _link.StateChanged += () => Ui(OnLinkStateChanged);
         _link.RemoteInput += packet => ApplyRemoteInput(packet);
         _link.ClipboardReceived += text => Ui(() => ApplyRemoteClipboard(text));
+        _link.PeerRemoteChanged += entered => Ui(() =>
+        {
+            _peerControllingMe = entered;
+            Log(entered
+                ? $"Kursor {_link.PeerName} menyeberang ke PC ini."
+                : $"Kursor {_link.PeerName} kembali ke PC-nya.");
+            UpdateStatus();
+        });
         _files.Log += message => Ui(() => Log(message));
+        _phone.Log += message => Ui(() => Log(message));
         _files.FilesReceived += paths => Ui(() => ApplyRemoteFiles(paths));
         _files.ImageReceived += png => Ui(() => ApplyRemoteImage(png));
         _link.Discovered += (name, ip) => Ui(() =>
@@ -659,7 +734,7 @@ public sealed class MainForm : Form
         {
             Settings.AllowControl = _allowControl.Checked;
             _store.Save();
-            if (!_allowControl.Checked && _link.Role == LinkRole.Linked)
+            if (!_allowControl.Checked && _link.IsConnected)
                 _link.Disconnect("izin kendali dimatikan");
             Log(_allowControl.Checked
                 ? "PC ini siap dikendalikan. Berikan kode pairing ke PC pengendali."
@@ -687,7 +762,7 @@ public sealed class MainForm : Form
         _edgeTimer.Tick += (_, _) =>
         {
             if (_edge is null || _edge.IsRemote || !_link.IsConnected
-                || _link.Role != LinkRole.Main)
+                || _peerControllingMe)
                 return;
             if (!Native.GetCursorPos(out var pos)) return;
             var vs = SystemInformation.VirtualScreen;
@@ -768,8 +843,10 @@ public sealed class MainForm : Form
         }
         _lastRole = role;
 
-        if (role == LinkRole.Main)
+        if (role != LinkRole.None)
         {
+            // Symmetric session: whichever side initiated, both can cross
+            // to the other and both apply incoming input.
             var vs = SystemInformation.VirtualScreen;
             _edge = new EdgeSwitch(vs.Width, vs.Height, _link.RemoteScreenWidth, _link.RemoteScreenHeight)
             {
@@ -804,27 +881,19 @@ public sealed class MainForm : Form
         _thisDeviceName.Text = string.IsNullOrWhiteSpace(Settings.DeviceName)
             ? Environment.MachineName
             : Settings.DeviceName;
-        if (_link.IsConnected && _link.Role == LinkRole.Main)
+        if (_link.IsConnected)
         {
             _status.Text = _edge?.IsRemote == true
                 ? $"● Mengendalikan {_link.PeerName} — Ctrl+Alt+Esc untuk kembali"
-                : $"● Terhubung ke {_link.PeerName} — geser kursor ke tepi {PositionText()} untuk menyeberang";
+                : _peerControllingMe
+                    ? $"● {_link.PeerName} sedang mengendalikan PC ini"
+                    : $"● Terhubung ke {_link.PeerName} — saling mengendalikan, geser kursor ke tepi {PositionText()} untuk menyeberang";
             _status.ForeColor = Theme.Accent;
-            _thisDeviceRole.Text = "Pengendali";
+            _thisDeviceRole.Text = "Saling mengendalikan";
             _peerDeviceName.Text = _link.PeerName;
-            _peerDeviceInfo.Text = $"Dikendalikan · di {PositionText()} PC ini";
+            _peerDeviceInfo.Text = $"Di {PositionText()} PC ini";
             _arrowLabel.ForeColor = Theme.Accent;
             _sidebarStatus.Text = $"● Terhubung ke\n{_link.PeerName}";
-        }
-        else if (_link.IsConnected && _link.Role == LinkRole.Linked)
-        {
-            _status.Text = $"● {_link.PeerName} bisa mengendalikan PC ini";
-            _status.ForeColor = Theme.Accent;
-            _thisDeviceRole.Text = "Dikendalikan";
-            _peerDeviceName.Text = _link.PeerName;
-            _peerDeviceInfo.Text = "Pengendali";
-            _arrowLabel.ForeColor = Theme.Accent;
-            _sidebarStatus.Text = $"● Dikendalikan oleh\n{_link.PeerName}";
         }
         else
         {
@@ -873,7 +942,11 @@ public sealed class MainForm : Form
 
     private bool OnLocalMouse(MouseHookEvent evt)
     {
-        if (_edge is null || !_link.IsConnected || _link.Role != LinkRole.Main) return false;
+        // Injected input is the peer controlling this PC (or our own pin);
+        // never forward it back, that would loop between the two machines.
+        if (evt.Injected) return false;
+        if (_edge is null || !_link.IsConnected) return false;
+        if (_peerControllingMe && !_edge.IsRemote) return false;
         var vs = SystemInformation.VirtualScreen;
         var relX = evt.X - vs.Left;
         var relY = evt.Y - vs.Top;
@@ -926,6 +999,7 @@ public sealed class MainForm : Form
 
     private bool OnLocalKeyboard(KeyboardHookEvent evt)
     {
+        if (evt.Injected) return false;
         if (evt.VirtualKey is 0x11 or 0xA2 or 0xA3) _ctrlDown = evt.Down;
         if (evt.VirtualKey is 0x12 or 0xA4 or 0xA5) _altDown = evt.Down;
 
@@ -960,8 +1034,7 @@ public sealed class MainForm : Form
     /// <summary>Raw relative movement while the cursor lives on the remote PC.</summary>
     private void OnRawMouseDelta(int dx, int dy, Rectangle virtualScreen)
     {
-        if (_edge is null || !_edge.IsRemote || !_link.IsConnected
-            || _link.Role != LinkRole.Main)
+        if (_edge is null || !_edge.IsRemote || !_link.IsConnected)
             return;
         var action = _edge.OnRemoteDelta(dx, dy, out var exitX, out var exitY);
         if (action == SwitchAction.ExitRemote)
@@ -987,6 +1060,7 @@ public sealed class MainForm : Form
             for (var i = 0; i < 10 && Native.ShowCursor(false) >= 0; i++) { }
             _cursorHidden = true;
         }
+        _link.SendSession(PacketType.RemoteEnter, Array.Empty<byte>());
         _link.SendSession(PacketType.MouseMoveAbs,
             Payloads.MouseMoveAbs(_edge!.VirtualX, _edge.VirtualY,
                 _link.RemoteScreenWidth, _link.RemoteScreenHeight));
@@ -996,10 +1070,11 @@ public sealed class MainForm : Form
     private void ExitRemoteMode(bool restoreCursor)
     {
         // Never leave modifiers stuck down on the remote PC.
-        if (_link.IsConnected && _link.Role == LinkRole.Main)
+        if (_link.IsConnected && _edge?.IsRemote == true)
         {
             foreach (var vk in new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C })
                 _link.SendSession(PacketType.Key, Payloads.Key(vk, 0, false, false));
+            _link.SendSession(PacketType.RemoteExit, Array.Empty<byte>());
         }
         if (_cursorHidden)
         {
@@ -1196,6 +1271,61 @@ public sealed class MainForm : Form
         timer.Start();
     }
 
+    private string GuideText()
+    {
+        var ips = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Where(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            .Select(a => a.Address.ToString())
+            .Distinct()
+            .ToList();
+        var ipList = ips.Count > 0 ? string.Join(", ", ips) : "(tidak terdeteksi)";
+        return
+        "IP PERANGKAT INI: " + ipList + "\r\n" +
+        "(IP 192.168.x.x / 10.x.x.x = WiFi/LAN. IP 100.x.x.x = Tailscale.)\r\n\r\n" +
+
+        "1) MENGHUBUNGKAN DUA PC (pertama kali)\r\n" +
+        "- Pasang GadLink di kedua PC, buka di keduanya. Kalau SmartScreen muncul: More info > Run anyway. Kalau Firewall bertanya: Allow access.\r\n" +
+        "- Kedua PC harus satu WiFi/LAN yang sama, ATAU sama-sama login Tailscale.\r\n" +
+        "- Di PC tujuan: buka menu Komputer, nyalakan izin kendali, catat KODE PAIRING 6 digit yang tampil.\r\n" +
+        "- Di PC ini: isi IP PC tujuan + kode pairing itu, pilih posisi PC tujuan (kiri/kanan/atas/bawah sesuai letak fisiknya), klik Sambungkan.\r\n" +
+        "- Berhasil? Status berubah jadi Terhubung. Berikutnya GadLink menyambung sendiri otomatis, tanpa kode lagi.\r\n\r\n" +
+
+        "2) CARA TAHU IP PC TUJUAN\r\n" +
+        "- Paling gampang: buka GadLink di PC tujuan, masuk menu Panduan ini. IP-nya tertulis di baris paling atas.\r\n" +
+        "- Cara lain: di PC tujuan tekan Win+R, ketik cmd, Enter, lalu ketik ipconfig. Lihat baris IPv4 Address.\r\n" +
+        "- Pakai Tailscale? Buka aplikasi Tailscale, IP-nya yang berawalan 100.\r\n" +
+        "- Satu WiFi yang sama juga bisa pakai tombol Cari di jaringan di menu Perangkat, tanpa isi IP manual.\r\n\r\n" +
+
+        "3) SALING MENGENDALIKAN PC <-> LAPTOP\r\n" +
+        "- Geser kursor ke tepi layar ke arah PC sebelah, tahan sebentar di tengah tepi (jangan di pojok). Kursor menyeberang, mouse + keyboard sekarang mengendalikan PC sebelah.\r\n" +
+        "- Berlaku dua arah: dari PC bisa menyeberang ke laptop, dari laptop juga bisa menyeberang balik mengendalikan PC.\r\n" +
+        "- Kembali: geser kursor ke tepi sebaliknya sampai menyeberang balik, atau tekan Ctrl+Alt+Esc / Scroll Lock.\r\n" +
+        "- Saat satu PC sedang dikendalikan, PC itu tidak bisa menyeberang balik sampai kursornya pulang.\r\n\r\n" +
+
+        "4) COPY-PASTE TEKS, GAMBAR, FILE\r\n" +
+        "- Copy (Ctrl+C) teks/gambar/file/folder di satu PC, menyeberang, lalu Paste (Ctrl+V) di PC sebelah. Berlaku dua arah, file sampai 64 GB.\r\n" +
+        "- Transfer file mulai saat Ctrl+C. Tunggu sampai catatan aktivitas bilang siap di-paste, baru Ctrl+V. Jangan tutup GadLink selama transfer besar.\r\n\r\n" +
+
+        "5) PC MENGENDALIKAN HP (mirror)\r\n" +
+        "- Cara kabel: sambungkan HP pakai USB, nyalakan USB debugging di HP (Pengaturan > Opsi pengembang). Belum ada Opsi pengembang? Pengaturan > Tentang ponsel > ketuk Nomor bentukan 7 kali.\r\n" +
+        "- Cara WiFi: nyalakan Wireless debugging di Opsi pengembang, ketuk Pair device with pairing code. HP menampilkan IP:port + kode 6 digit.\r\n" +
+        "- Di GadLink menu HP: isi IP:port + kode dari HP, klik Pairing HP, lalu Mulai mirror HP. Layar HP tampil di PC dan bisa diklik/diketik dari PC.\r\n" +
+        "- Butuh scrcpy terpasang di PC: winget install Genymobile.scrcpy\r\n\r\n" +
+
+        "6) HP MENGENDALIKAN PC (touchpad)\r\n" +
+        "- Di GadLink menu HP: klik Nyalakan touchpad. Muncul alamat seperti http://192.168.1.5:47823/?t=xxxxxx\r\n" +
+        "- Buka alamat itu persis di browser HP (HP dan PC satu WiFi). Geser jari = gerakkan kursor, ketuk = klik kiri, tahan = klik kanan, dua jari = scroll, ada kolom ketik untuk mengetik di PC.\r\n" +
+        "- Alamatnya ber-token dan berganti tiap GadLink dibuka ulang, jadi orang lain di WiFi yang sama tidak bisa ikut mengendalikan.\r\n\r\n" +
+
+        "7) KALAU GAGAL\r\n" +
+        "- Tidak ada jawaban: cek GadLink jalan di kedua PC, izin kendali nyala, IP benar, satu WiFi / Tailscale sama-sama connected.\r\n" +
+        "- Kode salah: kode berganti setelah pairing berhasil dan setelah 5 kali gagal. Lihat kode terbaru di PC tujuan.\r\n" +
+        "- Kursor tidak menyeberang: posisi PC tujuan harus benar, kursor menyentuh tepi tengah (bukan pojok), aplikasi sejenis lain (mis. AnyLeap) dimatikan dulu.\r\n" +
+        "- HP tidak terdeteksi: cek USB debugging / Wireless debugging nyala, HP dan PC satu WiFi, lalu pairing ulang pakai kode baru dari HP.";
+    }
+
     private static string Hash(string text) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
@@ -1244,6 +1374,7 @@ public sealed class MainForm : Form
         _link.Disconnect("aplikasi ditutup");
         ExitRemoteMode(restoreCursor: true);
         _hooks.Dispose();
+        _phone.Dispose();
         _files.Dispose();
         _link.Dispose();
         _tray.Visible = false;

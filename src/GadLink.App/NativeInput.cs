@@ -241,6 +241,38 @@ public static class InputSender
         });
     }
 
+    public static void MoveRel(int dx, int dy)
+    {
+        Send(new Native.Input
+        {
+            Type = InputMouse,
+            MouseDx = dx,
+            MouseDy = dy,
+            MouseFlags = MouseMove,
+        });
+    }
+
+    public static void TypeText(string text)
+    {
+        foreach (var ch in text)
+        {
+            Send(new Native.Input
+            {
+                Type = InputKeyboard,
+                KeyVk = 0,
+                KeyScan = ch,
+                KeyFlags = 0x0004, // KEYEVENTF_UNICODE
+            });
+            Send(new Native.Input
+            {
+                Type = InputKeyboard,
+                KeyVk = 0,
+                KeyScan = ch,
+                KeyFlags = 0x0004 | KeyUp,
+            });
+        }
+    }
+
     public static void Button(int button, bool down)
     {
         if (button is < 0 or > 4) return;

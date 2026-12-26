@@ -21,6 +21,14 @@ sama (WiFi/LAN) atau terhubung lewat Tailscale.
 - **Klik, tombol samping X1/X2, dan wheel** vertikal/horizontal ikut
   menyeberang. Kembali lewat tepi sebaliknya, **Ctrl+Alt+Esc**, atau
   **Scroll Lock**.
+- **Saling mengendalikan dua arah**: dari PC bisa menyeberang ke laptop,
+  dari laptop juga bisa menyeberang balik mengendalikan PC.
+- **HP ikut terhubung dua arah**: PC mengendalikan HP lewat mirror
+  (scrcpy/adb, USB atau wireless debugging, tanpa aplikasi pendamping),
+  HP mengendalikan PC lewat touchpad + keyboard web lokal ber-token.
+- **Menu Panduan di dalam aplikasi**: tutorial menghubungkan perangkat,
+  cara tahu IP, pairing HP, dan troubleshooting, lengkap dengan IP
+  perangkat ini yang terdeteksi otomatis.
 - **Auto-connect**: perangkat yang sudah dipairing tersambung ulang
   sendiri saat aplikasi dibuka — tanpa klik manual, tanpa kode lagi.
 - **Pairing kode 6 digit** untuk sambungan pertama. Kode tidak dikirim
@@ -74,8 +82,8 @@ klik kanan ikon tray → **Keluar**.
 - Aplikasi administrator dan layar UAC tidak bisa dikendalikan aplikasi
   biasa (batasan Windows) — jalankan GadLink sebagai administrator bila
   perlu.
-- Belum ada drag-and-drop file, mirror HP, dan audio bridge (rencana
-  berikutnya).
+- Belum ada drag-and-drop file dan audio bridge (rencana berikutnya).
+- Mirror HP butuh scrcpy terpasang di PC (`winget install Genymobile.scrcpy`).
 - Belum ditandatangani (unsigned).
 
 ## Build dari source

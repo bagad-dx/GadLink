@@ -51,7 +51,8 @@ public sealed class PeerLink : IDisposable
 
     public event Action<string>? Log;
     public event Action? StateChanged;
-    public event Action<Packet>? RemoteInput;          // Linked side: apply this input
+    public event Action<Packet>? RemoteInput;          // apply this input (symmetric session)
+    public event Action<bool>? PeerRemoteChanged;      // peer cursor entered/left this PC
     public event Action<string>? ClipboardReceived;
     public event Action<string, string>? Discovered;   // name, ip
     public event Action? PairingCodeConsumed;
@@ -422,12 +423,18 @@ public sealed class PeerLink : IDisposable
             case PacketType.MouseMoveAbs:
                 if (packet.Seq < _lastMouseSeq) return; // stale, out of order
                 _lastMouseSeq = packet.Seq;
-                if (Role == LinkRole.Linked) RemoteInput?.Invoke(packet);
+                if (Settings.AllowControl) RemoteInput?.Invoke(packet);
                 break;
             case PacketType.MouseButton:
             case PacketType.MouseWheel:
             case PacketType.Key:
-                if (Role == LinkRole.Linked) RemoteInput?.Invoke(packet);
+                if (Settings.AllowControl) RemoteInput?.Invoke(packet);
+                break;
+            case PacketType.RemoteEnter:
+                PeerRemoteChanged?.Invoke(true);
+                break;
+            case PacketType.RemoteExit:
+                PeerRemoteChanged?.Invoke(false);
                 break;
             case PacketType.ClipboardText:
                 HandleClipboardChunk(packet.Payload);
@@ -555,7 +562,7 @@ public sealed class PeerLink : IDisposable
         _store.Save();
         BeginSession(LinkRole.Linked, from, peerId, peerName, 1920, 1080,
             GadCrypto.SessionKey(secret, clientNonce, serverNonce));
-        Log?.Invoke($"{peerName} ({from.Address}) tersambung dan bisa mengendalikan PC ini.");
+        Log?.Invoke($"{peerName} ({from.Address}) tersambung. Sekarang bisa saling mengendalikan.");
     }
 
     private void SendReject(IPEndPoint to, string message)

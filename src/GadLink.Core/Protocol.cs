@@ -21,6 +21,8 @@ public enum PacketType : byte
     ScreenInfo = 15,
     Heartbeat = 16,
     Bye = 17,
+    RemoteEnter = 18,
+    RemoteExit = 19,
 }
 
 public sealed record Packet(PacketType Type, uint Seq, byte[] Payload);
