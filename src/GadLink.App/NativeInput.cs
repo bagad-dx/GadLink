@@ -254,24 +254,19 @@ public static class InputSender
 
     public static void TypeText(string text)
     {
+        // SendKeys is more reliable than KEYEVENTF_UNICODE for apps like
+        // Notepad; escape its special characters first.
+        var escaped = new System.Text.StringBuilder();
         foreach (var ch in text)
         {
-            Send(new Native.Input
-            {
-                Type = InputKeyboard,
-                KeyVk = 0,
-                KeyScan = ch,
-                KeyFlags = 0x0004, // KEYEVENTF_UNICODE
-            });
-            Send(new Native.Input
-            {
-                Type = InputKeyboard,
-                KeyVk = 0,
-                KeyScan = ch,
-                KeyFlags = 0x0004 | KeyUp,
-            });
+            if ("+^%~(){}[]".Contains(ch)) escaped.Append('{').Append(ch).Append('}');
+            else if (ch == '\n') escaped.Append("{ENTER}");
+            else if (ch == '\t') escaped.Append("{TAB}");
+            else escaped.Append(ch);
         }
+        System.Windows.Forms.SendKeys.SendWait(escaped.ToString());
     }
+
 
     public static void Button(int button, bool down)
     {

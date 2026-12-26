@@ -24,6 +24,7 @@ public enum PacketType : byte
     RemoteEnter = 18,
     RemoteExit = 19,
     TakeoverRequest = 20,
+    TypeText = 21,
 }
 
 public sealed record Packet(PacketType Type, uint Seq, byte[] Payload);

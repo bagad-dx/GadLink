@@ -27,6 +27,14 @@ public sealed class PhoneLink : IDisposable
     public bool TouchpadRunning => _listener is not null;
 
     public event Action<string>? Log;
+    // Touchpad input goes through MainForm so it can be forwarded to the
+    // peer PC while the cursor lives there (HP -> PC -> laptop).
+    public Action<int, int>? OnTouchMove { get; set; }
+    public Action<int>? OnTouchClick { get; set; }
+    public Action<int>? OnTouchScroll { get; set; }
+    public Action<string>? OnTouchType { get; set; }
+    public Action<int>? OnTouchKey { get; set; }
+    public string? SharedFilePath { get; set; }
 
     // ---------------------------------------------------------- PC -> phone
 
@@ -281,26 +289,42 @@ public sealed class PhoneLink : IDisposable
                             "<circle cx='50' cy='50' r='8' fill='#5eead4'/></svg>");
                         break;
                     case "/move":
-                        InputSender.MoveRel(ParseInt(query["dx"]), ParseInt(query["dy"]));
+                        OnTouchMove?.Invoke(ParseInt(query["dx"]), ParseInt(query["dy"]));
                         await Respond(stream, 200, "text/plain", "ok");
                         break;
                     case "/click":
                         var button = ParseInt(query["b"]);
-                        InputSender.Button(button, true);
-                        InputSender.Button(button, false);
+OnTouchClick?.Invoke(button);
                         await Respond(stream, 200, "text/plain", "ok");
                         break;
                     case "/scroll":
-                        InputSender.Wheel(ParseInt(query["d"]), false);
+                        OnTouchScroll?.Invoke(ParseInt(query["d"]));
                         await Respond(stream, 200, "text/plain", "ok");
                         break;
                     case "/type":
-                        InputSender.TypeText(body);
+                        OnTouchType?.Invoke(body);
                         await Respond(stream, 200, "text/plain", "ok");
                         break;
+                    case "/download":
+                        if (SharedFilePath is null || !File.Exists(SharedFilePath))
+                        {
+                            await Respond(stream, 404, "text/plain", "belum ada file dipilih di PC");
+                            break;
+                        }
+                        var fileInfo = new FileInfo(SharedFilePath);
+                        var safeName = Uri.EscapeDataString(fileInfo.Name);
+                        var fileHeader = Encoding.ASCII.GetBytes(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n" +
+                            $"Content-Length: {fileInfo.Length}\r\n" +
+                            $"Content-Disposition: attachment; filename*=UTF-8''{safeName}\r\n" +
+                            "Connection: close\r\n\r\n");
+                        await stream.WriteAsync(fileHeader);
+                        await using (var fileStream = File.OpenRead(SharedFilePath))
+                            await fileStream.CopyToAsync(stream);
+                        Log?.Invoke($"File {fileInfo.Name} diunduh HP.");
+                        break;
                     case "/key":
-                        InputSender.Key(ParseInt(query["vk"]), 0, true, false);
-                        InputSender.Key(ParseInt(query["vk"]), 0, false, false);
+OnTouchKey?.Invoke(ParseInt(query["vk"]));
                         await Respond(stream, 200, "text/plain", "ok");
                         break;
                     default:

@@ -386,7 +386,7 @@ public sealed class MainForm : Form
         mirrorCard.Controls.Add(pairButton);
         phonePage.Controls.Add(mirrorCard);
 
-        var touchCard = Card(0, 344, 720, 220);
+        var touchCard = Card(0, 344, 720, 264);
         touchCard.Controls.Add(CardTitle("HP mengendalikan PC (touchpad)", 20, 14));
         touchCard.Controls.Add(Hint(
             "Nyalakan, lalu buka alamatnya di browser HP (WiFi yang sama). " +
@@ -415,6 +415,26 @@ public sealed class MainForm : Form
         _touchpadUrl.Size = new Size(680, 28);
         _touchpadUrl.BackColor = Theme.Card;
         touchCard.Controls.Add(_touchpadUrl);
+        var shareFileButton = new Button();
+        StylePrimary(shareFileButton, "Pilih file untuk dikirim ke HP", 20, 186, 280);
+        var sharedFileLabel = new Label
+        {
+            Text = "Belum ada file dipilih. Di APK HP tekan Unduh file dari PC.",
+            Location = new Point(316, 196),
+            Size = new Size(420, 28),
+            ForeColor = Theme.Muted,
+            BackColor = Theme.Card,
+        };
+        shareFileButton.Click += (_, _) =>
+        {
+            using var dialog = new OpenFileDialog { Title = "Pilih file untuk HP" };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            _phone.SharedFilePath = dialog.FileName;
+            sharedFileLabel.Text = "Siap diunduh HP: " + Path.GetFileName(dialog.FileName);
+            Log("File siap dikirim ke HP: " + Path.GetFileName(dialog.FileName));
+        };
+        touchCard.Controls.Add(shareFileButton);
+        touchCard.Controls.Add(sharedFileLabel);
         phonePage.Controls.Add(touchCard);
 
         // ---------------- page: Perangkat ----------------
@@ -772,6 +792,11 @@ public sealed class MainForm : Form
         });
         _files.Log += message => Ui(() => Log(message));
         _phone.Log += message => Ui(() => Log(message));
+        _phone.OnTouchMove = TouchMove;
+        _phone.OnTouchClick = TouchClick;
+        _phone.OnTouchScroll = TouchScroll;
+        _phone.OnTouchType = TouchType;
+        _phone.OnTouchKey = TouchKey;
         _files.FilesReceived += paths => Ui(() => ApplyRemoteFiles(paths));
         _files.ImageReceived += png => Ui(() => ApplyRemoteImage(png));
         _link.Discovered += (name, ip) => Ui(() =>
@@ -1220,6 +1245,99 @@ public sealed class MainForm : Form
         UpdateStatus();
     }
 
+    // ------------------------------------------------- HP touchpad input
+    // HP controls this PC; when the cursor crosses to the peer, HP input
+    // is forwarded there instead of injected locally (that was the
+    // mirroring + dead click bug, 2026-12-27).
+
+    private bool TouchRemote => _edge?.IsRemote == true && _link.IsConnected;
+
+    private void TouchMove(int dx, int dy)
+    {
+        if (TouchRemote)
+        {
+            Ui(() => OnRawMouseDelta(dx, dy, SystemInformation.VirtualScreen));
+            return;
+        }
+        InputSender.MoveRel(dx, dy);
+        // Pushed against the peer edge: cross over like a physical mouse.
+        if (_edge is null || !_link.IsConnected || _peerControllingMe) return;
+        if (!Settings.MutualControl || !_link.PeerMutualControl) return;
+        if (!Native.GetCursorPos(out var pos)) return;
+        var vs = SystemInformation.VirtualScreen;
+        var relX = pos.X - vs.Left;
+        var relY = pos.Y - vs.Top;
+        var atEdge = Settings.PeerPosition switch
+        {
+            EdgePosition.Right => relX >= vs.Width - 2 && dx > 0,
+            EdgePosition.Left => relX <= 1 && dx < 0,
+            EdgePosition.Bottom => relY >= vs.Height - 2 && dy > 0,
+            EdgePosition.Top => relY <= 1 && dy < 0,
+            _ => false,
+        };
+        if (!atEdge) return;
+        Ui(() =>
+        {
+            if (_edge is null || _edge.IsRemote) return;
+            var action = _edge.OnLocalMove(relX, relY, Environment.TickCount64);
+            if (action == SwitchAction.EnterRemote) EnterRemoteMode(vs);
+            else
+            {
+                // Touchpad pushes are discrete; second push after dwell
+                // window enters. Force after a short push count via timer
+                // is overkill: enter directly when still at edge.
+                _edge.ForceEnterCenter();
+                EnterRemoteMode(vs);
+            }
+        });
+    }
+
+    private void TouchClick(int button)
+    {
+        if (TouchRemote)
+        {
+            _link.SendSession(PacketType.MouseButton, Payloads.MouseButton(button, true));
+            _link.SendSession(PacketType.MouseButton, Payloads.MouseButton(button, false));
+        }
+        else
+        {
+            InputSender.Button(button, true);
+            InputSender.Button(button, false);
+        }
+    }
+
+    private void TouchScroll(int delta)
+    {
+        if (TouchRemote)
+            _link.SendSession(PacketType.MouseWheel, Payloads.MouseWheel(delta, false));
+        else
+            InputSender.Wheel(delta, false);
+    }
+
+    private void TouchType(string text)
+    {
+        Log($"HP mengetik {text.Length} karakter" + (TouchRemote ? $" ke {_link.PeerName}." : "."));
+
+        if (TouchRemote)
+            _link.SendSession(PacketType.TypeText, System.Text.Encoding.UTF8.GetBytes(text));
+        else
+            InputSender.TypeText(text);
+    }
+
+    private void TouchKey(int vk)
+    {
+        if (TouchRemote)
+        {
+            _link.SendSession(PacketType.Key, Payloads.Key(vk, 0, true, false));
+            _link.SendSession(PacketType.Key, Payloads.Key(vk, 0, false, false));
+        }
+        else
+        {
+            InputSender.Key(vk, 0, true, false);
+            InputSender.Key(vk, 0, false, false);
+        }
+    }
+
     private void EnterRemoteMode(Rectangle virtualScreen)
     {
         RecenterCursor(virtualScreen);
@@ -1287,6 +1405,9 @@ public sealed class MainForm : Form
             case PacketType.Key:
                 if (Payloads.TryParseKey(packet.Payload, out var vk, out var scan, out var keyDown, out var extended))
                     InputSender.Key(vk, scan, keyDown, extended);
+                break;
+            case PacketType.TypeText:
+                InputSender.TypeText(System.Text.Encoding.UTF8.GetString(packet.Payload));
                 break;
         }
     }

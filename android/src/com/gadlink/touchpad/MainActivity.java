@@ -124,6 +124,20 @@ public class MainActivity extends Activity {
         row2.addView(del);
         root.addView(row2);
 
+        Button download = button("Unduh file dari PC");
+        download.setOnClickListener(v -> {
+            String ip = prefs.getString("ip", "");
+            String token = prefs.getString("token", "");
+            if (ip.isEmpty() || token.isEmpty()) {
+                status.setText("Isi IP dan token dulu, lalu Simpan.");
+                return;
+            }
+            String url = "http://" + ip + ":47823/download?t=" + token;
+            startActivity(new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+        });
+        root.addView(download);
+
         setContentView(root);
     }
 
