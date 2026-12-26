@@ -873,6 +873,15 @@ public sealed class MainForm : Form
         RefreshPositionButtons();
         _autoConnect.Checked = Settings.AutoConnect;
         _mutualControl.Checked = Settings.MutualControl;
+        if (string.IsNullOrWhiteSpace(Settings.TouchpadToken))
+        {
+            Settings.TouchpadToken = _phone.TouchpadToken;
+            _store.Save();
+        }
+        else
+        {
+            _phone.TouchpadToken = Settings.TouchpadToken;
+        }
         _startWithWindows.Checked = IsStartWithWindows();
         _pairingCode.Text = _link.CurrentPairingCode;
     }

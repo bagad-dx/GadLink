@@ -20,6 +20,8 @@ public sealed class AppSettings
     public bool AllowControl { get; set; }
     /// <summary>Fitur Saling Kendali: boleh menyeberang dua arah.</summary>
     public bool MutualControl { get; set; } = true;
+    /// <summary>Token touchpad HP, tetap supaya pintasan di HP tidak basi.</summary>
+    public string TouchpadToken { get; set; } = "";
     public EdgePosition PeerPosition { get; set; } = EdgePosition.Right;
     public bool AutoConnect { get; set; } = true;
     public string LastPeerIp { get; set; } = "";

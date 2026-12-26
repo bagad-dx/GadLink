@@ -17,14 +17,14 @@ public sealed class PhoneLink : IDisposable
 {
     public const int TouchpadPort = 47823;
 
-    private HttpListener? _listener;
+    private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private Process? _scrcpy;
 
-    public string TouchpadToken { get; } =
+    public string TouchpadToken { get; set; } =
         Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6))
             .ToLowerInvariant();
-    public bool TouchpadRunning => _listener?.IsListening == true;
+    public bool TouchpadRunning => _listener is not null;
 
     public event Action<string>? Log;
 
@@ -177,22 +177,11 @@ public sealed class PhoneLink : IDisposable
     public void StartTouchpad()
     {
         if (TouchpadRunning) return;
-        _listener = new HttpListener();
-        _listener.Prefixes.Add($"http://+:{TouchpadPort}/");
-        try
-        {
-            _listener.Start();
-        }
-        catch (HttpListenerException)
-        {
-            // Binding all interfaces needs a URL ACL; fall back to localhost
-            // plus the LAN IP explicitly.
-            _listener = new HttpListener();
-            _listener.Prefixes.Add($"http://127.0.0.1:{TouchpadPort}/");
-            var ip = LocalLanIp();
-            if (ip is not null) _listener.Prefixes.Add($"http://{ip}:{TouchpadPort}/");
-            _listener.Start();
-        }
+        // Raw TcpListener, not HttpListener: HttpListener URL prefixes need
+        // a netsh URL ACL for non-admin users and died with Access Denied
+        // on the user's PC (2026-12-26). A plain socket needs no ACL.
+        _listener = new TcpListener(IPAddress.Any, TouchpadPort);
+        _listener.Start();
         _cts = new CancellationTokenSource();
         _ = ServeLoop(_cts.Token);
         Log?.Invoke($"Touchpad HP aktif: buka {TouchpadUrl()} di browser HP.");
@@ -209,88 +198,153 @@ public sealed class PhoneLink : IDisposable
     {
         while (!token.IsCancellationRequested && _listener is not null)
         {
-            HttpListenerContext context;
+            TcpClient client;
             try
             {
-                context = await _listener.GetContextAsync();
+                client = await _listener.AcceptTcpClientAsync(token);
             }
-            catch (HttpListenerException) { break; }
+            catch (OperationCanceledException) { break; }
+            catch (SocketException) { break; }
             catch (ObjectDisposedException) { break; }
-            _ = HandleRequest(context);
+            _ = HandleClient(client);
         }
     }
 
-    private async Task HandleRequest(HttpListenerContext context)
+    private async Task HandleClient(TcpClient client)
     {
-        try
+        using (client)
         {
-            var request = context.Request;
-            var query = request.QueryString;
-            if (query["t"] != TouchpadToken)
+            try
             {
-                context.Response.StatusCode = 403;
-                context.Response.Close();
-                return;
-            }
+                var stream = client.GetStream();
+                var buffer = new byte[8192];
+                var received = new MemoryStream();
+                var headerEnd = -1;
+                while (headerEnd < 0 && received.Length < 65536)
+                {
+                    var read = await stream.ReadAsync(buffer);
+                    if (read == 0) return;
+                    received.Write(buffer, 0, read);
+                    headerEnd = IndexOfHeaderEnd(received.ToArray());
+                }
+                if (headerEnd < 0) return;
+                var raw = received.ToArray();
+                var headerText = Encoding.ASCII.GetString(raw, 0, headerEnd);
+                var lines = headerText.Split("\r\n");
+                var parts = lines[0].Split(' ');
+                if (parts.Length < 2) return;
+                var target = parts[1];
+                var contentLength = 0;
+                foreach (var line in lines.Skip(1))
+                {
+                    if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                        int.TryParse(line[15..].Trim(), out contentLength);
+                }
+                var bodyStart = headerEnd + 4;
+                while (raw.Length - bodyStart < contentLength)
+                {
+                    var read = await stream.ReadAsync(buffer);
+                    if (read == 0) break;
+                    received.Write(buffer, 0, read);
+                    raw = received.ToArray();
+                }
+                var body = contentLength > 0
+                    ? Encoding.UTF8.GetString(raw, bodyStart,
+                        Math.Min(contentLength, raw.Length - bodyStart))
+                    : "";
 
-            switch (request.Url?.AbsolutePath)
+                var uri = new Uri("http://localhost" + target);
+                var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+                if (query["t"] != TouchpadToken)
+                {
+                    await Respond(stream, 403, "text/plain", "token salah");
+                    return;
+                }
+                switch (uri.AbsolutePath)
+                {
+                    case "/":
+                        await Respond(stream, 200, "text/html; charset=utf-8", TouchpadPage);
+                        break;
+                    case "/manifest.json":
+                        await Respond(stream, 200, "application/manifest+json",
+                            "{\"name\":\"GadLink Touchpad\",\"short_name\":\"GadLink\"," +
+                            "\"start_url\":\"/?t=" + TouchpadToken + "\",\"display\":\"standalone\"," +
+                            "\"background_color\":\"#0b1220\",\"theme_color\":\"#0b1220\"," +
+                            "\"icons\":[{\"src\":\"/icon.svg?t=" + TouchpadToken +
+                            "\",\"sizes\":\"any\",\"type\":\"image/svg+xml\"}]}");
+                        break;
+                    case "/icon.svg":
+                        await Respond(stream, 200, "image/svg+xml",
+                            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>" +
+                            "<rect width='100' height='100' rx='20' fill='#0b1220'/>" +
+                            "<rect x='15' y='25' width='70' height='50' rx='10' fill='none' stroke='#14b8a6' stroke-width='6'/>" +
+                            "<circle cx='50' cy='50' r='8' fill='#5eead4'/></svg>");
+                        break;
+                    case "/move":
+                        InputSender.MoveRel(ParseInt(query["dx"]), ParseInt(query["dy"]));
+                        await Respond(stream, 200, "text/plain", "ok");
+                        break;
+                    case "/click":
+                        var button = ParseInt(query["b"]);
+                        InputSender.Button(button, true);
+                        InputSender.Button(button, false);
+                        await Respond(stream, 200, "text/plain", "ok");
+                        break;
+                    case "/scroll":
+                        InputSender.Wheel(ParseInt(query["d"]), false);
+                        await Respond(stream, 200, "text/plain", "ok");
+                        break;
+                    case "/type":
+                        InputSender.TypeText(body);
+                        await Respond(stream, 200, "text/plain", "ok");
+                        break;
+                    case "/key":
+                        InputSender.Key(ParseInt(query["vk"]), 0, true, false);
+                        InputSender.Key(ParseInt(query["vk"]), 0, false, false);
+                        await Respond(stream, 200, "text/plain", "ok");
+                        break;
+                    default:
+                        await Respond(stream, 404, "text/plain", "tidak ada");
+                        break;
+                }
+            }
+            catch
             {
-                case "/":
-                    await Respond(context, TouchpadPage, "text/html; charset=utf-8");
-                    break;
-                case "/move":
-                    InputSender.MoveRel(ParseInt(query["dx"]), ParseInt(query["dy"]));
-                    await Respond(context, "ok", "text/plain");
-                    break;
-                case "/click":
-                    var button = ParseInt(query["b"]);
-                    InputSender.Button(button, true);
-                    InputSender.Button(button, false);
-                    await Respond(context, "ok", "text/plain");
-                    break;
-                case "/scroll":
-                    InputSender.Wheel(ParseInt(query["d"]), false);
-                    await Respond(context, "ok", "text/plain");
-                    break;
-                case "/type":
-                    using (var reader = new StreamReader(request.InputStream, Encoding.UTF8))
-                        InputSender.TypeText(await reader.ReadToEndAsync());
-                    await Respond(context, "ok", "text/plain");
-                    break;
-                case "/key":
-                    InputSender.Key(ParseInt(query["vk"]), 0, true, false);
-                    InputSender.Key(ParseInt(query["vk"]), 0, false, false);
-                    await Respond(context, "ok", "text/plain");
-                    break;
-                default:
-                    context.Response.StatusCode = 404;
-                    context.Response.Close();
-                    break;
+                // Client went away mid-request; nothing to do.
             }
         }
-        catch
-        {
-            try { context.Response.Close(); } catch { /* client gone */ }
-        }
+    }
+
+    private static int IndexOfHeaderEnd(byte[] data)
+    {
+        for (var i = 0; i + 3 < data.Length; i++)
+            if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n')
+                return i;
+        return -1;
+    }
+
+    private static async Task Respond(NetworkStream stream, int status, string type, string body)
+    {
+        var bytes = Encoding.UTF8.GetBytes(body);
+        var reason = status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found";
+        var header = Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 {status} {reason}\r\nContent-Type: {type}\r\n" +
+            $"Content-Length: {bytes.Length}\r\nConnection: close\r\n\r\n");
+        await stream.WriteAsync(header);
+        await stream.WriteAsync(bytes);
     }
 
     private static int ParseInt(string? value) =>
         int.TryParse(value, out var parsed) ? parsed : 0;
 
-    private static async Task Respond(HttpListenerContext context, string body, string type)
-    {
-        var bytes = Encoding.UTF8.GetBytes(body);
-        context.Response.ContentType = type;
-        context.Response.ContentLength64 = bytes.Length;
-        await context.Response.OutputStream.WriteAsync(bytes);
-        context.Response.Close();
-    }
 
     private const string TouchpadPage = """
         <!DOCTYPE html>
         <html lang="id"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
         <title>GadLink Touchpad</title>
+        <link rel="manifest" href="/manifest.json">
+        <meta name="theme-color" content="#0b1220">
         <style>
         body{margin:0;background:#0b1220;color:#e6edf3;font-family:sans-serif;touch-action:none}
         #pad{height:62vh;margin:12px;border:2px solid #14b8a6;border-radius:16px;
