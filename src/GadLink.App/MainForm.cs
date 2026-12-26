@@ -1321,7 +1321,9 @@ public sealed class MainForm : Form
         if (TouchRemote)
             _link.SendSession(PacketType.TypeText, System.Text.Encoding.UTF8.GetBytes(text));
         else
-            InputSender.TypeText(text);
+            // SendKeys must run on the UI thread; the touchpad server
+            // thread silently drops it.
+            Ui(() => InputSender.TypeText(text));
     }
 
     private void TouchKey(int vk)
@@ -1407,7 +1409,7 @@ public sealed class MainForm : Form
                     InputSender.Key(vk, scan, keyDown, extended);
                 break;
             case PacketType.TypeText:
-                InputSender.TypeText(System.Text.Encoding.UTF8.GetString(packet.Payload));
+                Ui(() => InputSender.TypeText(System.Text.Encoding.UTF8.GetString(packet.Payload)));
                 break;
         }
     }
