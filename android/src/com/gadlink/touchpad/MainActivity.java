@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
         ipField = field("IP PC, contoh 192.168.100.10");
         ipField.setText(prefs.getString("ip", ""));
         root.addView(ipField);
-        tokenField = field("Token touchpad dari GadLink");
+        tokenField = field("Token dari alamat touchpad GadLink (sesudah t=)");
         tokenField.setText(prefs.getString("token", ""));
         root.addView(tokenField);
 
@@ -92,6 +92,10 @@ public class MainActivity extends Activity {
         up.setOnClickListener(v -> post("/scroll?d=240", ""));
         Button down = button("Scroll bawah");
         down.setOnClickListener(v -> post("/scroll?d=-240", ""));
+        for (Button b : new Button[]{left, right, up, down}) {
+            b.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
         row.addView(left);
         row.addView(right);
         row.addView(up);
@@ -111,6 +115,10 @@ public class MainActivity extends Activity {
         enter.setOnClickListener(v -> post("/key?vk=13", ""));
         Button del = button("Hapus");
         del.setOnClickListener(v -> post("/key?vk=8", ""));
+        for (Button b : new Button[]{send, enter, del}) {
+            b.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
         row2.addView(send);
         row2.addView(enter);
         row2.addView(del);
@@ -135,14 +143,18 @@ public class MainActivity extends Activity {
         button.setBackgroundColor(Color.parseColor("#0F766E"));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                LinearLayout.LayoutParams.WRAP_CONTENT);
         params.setMargins(4, 8, 4, 8);
         button.setLayoutParams(params);
         return button;
     }
 
     private void post(String path, String body) {
-        String ip = ipField.getText().toString().trim();
+        String rawIp = ipField.getText().toString().trim();
+        if (rawIp.startsWith("http://")) rawIp = rawIp.substring(7);
+        if (rawIp.contains(":")) rawIp = rawIp.substring(0, rawIp.indexOf(':'));
+        if (rawIp.contains("/")) rawIp = rawIp.substring(0, rawIp.indexOf('/'));
+        final String ip = rawIp;
         String token = tokenField.getText().toString().trim();
         if (ip.isEmpty() || token.isEmpty()) {
             runOnUiThread(() -> status.setText("IP PC dan token belum diisi."));
@@ -157,8 +169,12 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(3000);
                 conn.setDoOutput(true);
+                byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+                // Fixed length, not chunked: server touchpad membaca
+                // Content-Length, body chunked bikin teks kosong.
+                conn.setFixedLengthStreamingMode(payload.length);
                 try (OutputStream out = conn.getOutputStream()) {
-                    out.write(body.getBytes(StandardCharsets.UTF_8));
+                    out.write(payload);
                 }
                 int code = conn.getResponseCode();
                 if (code != 200) {

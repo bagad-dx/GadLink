@@ -70,6 +70,7 @@ public sealed class MainForm : Form
     private readonly Label _mutualStatus = new();
     private readonly Button _takeoverButton = new();
     private readonly Button _releaseButton = new();
+    private readonly Button _touchButton = new();
     private readonly NotifyIcon _tray = new();
     private readonly System.Windows.Forms.Timer _autoConnectTimer = new() { Interval = 5000 };
     private readonly System.Windows.Forms.Timer _edgeTimer = new() { Interval = 50 };
@@ -391,24 +392,23 @@ public sealed class MainForm : Form
             "Nyalakan, lalu buka alamatnya di browser HP (WiFi yang sama). " +
             "Geser jari untuk gerakkan kursor, ketuk untuk klik, ketik untuk mengetik di PC.",
             20, 44, 680));
-        var touchButton = new Button();
-        StylePrimary(touchButton, "Nyalakan touchpad", 20, 92, 200);
-        touchButton.Click += (_, _) =>
+        StylePrimary(_touchButton, "Nyalakan touchpad", 20, 92, 200);
+        _touchButton.Click += (_, _) =>
         {
             if (_phone.TouchpadRunning)
             {
                 _phone.StopTouchpad();
-                touchButton.Text = "Nyalakan touchpad";
+                _touchButton.Text = "Nyalakan touchpad";
                 _touchpadUrl.Text = "";
             }
             else
             {
                 _phone.StartTouchpad();
-                touchButton.Text = "Matikan touchpad";
+                _touchButton.Text = "Matikan touchpad";
                 _touchpadUrl.Text = _phone.TouchpadUrl();
             }
         };
-        touchCard.Controls.Add(touchButton);
+        touchCard.Controls.Add(_touchButton);
         _touchpadUrl.Font = new Font("Consolas", 12f, FontStyle.Bold);
         _touchpadUrl.ForeColor = Theme.Accent;
         _touchpadUrl.Location = new Point(20, 148);
@@ -882,6 +882,18 @@ public sealed class MainForm : Form
         {
             _phone.TouchpadToken = Settings.TouchpadToken;
         }
+        // Touchpad HP selalu nyala sejak GadLink dibuka, biar APK HP
+        // langsung bisa dipakai tanpa klik apa-apa di PC.
+        try
+        {
+            _phone.StartTouchpad();
+            _touchButton.Text = "Matikan touchpad";
+            _touchpadUrl.Text = _phone.TouchpadUrl();
+        }
+        catch (Exception ex)
+        {
+            Log("Touchpad HP gagal nyala: " + ex.Message);
+        }
         _startWithWindows.Checked = IsStartWithWindows();
         _pairingCode.Text = _link.CurrentPairingCode;
     }
@@ -1050,7 +1062,11 @@ public sealed class MainForm : Form
         // never forward it back, that would loop between the two machines.
         if (evt.Injected) return false;
         if (_edge is null || !_link.IsConnected) return false;
-        if (_peerControllingMe && !_edge.IsRemote) return false;
+        // While the peer controls this PC, local physical mouse is
+        // swallowed: one cursor only, no mirroring fight between the
+        // peer's cursor and the local touchpad/mouse (user bug report
+        // 2026-12-27). Take back with Ctrl+Alt+Esc or Ambil Alih.
+        if (_peerControllingMe && !_edge.IsRemote) return true;
         if ((!Settings.MutualControl || !_link.PeerMutualControl) && !_edge.IsRemote) return false;
         var vs = SystemInformation.VirtualScreen;
         var relX = evt.X - vs.Left;
@@ -1108,7 +1124,19 @@ public sealed class MainForm : Form
         if (evt.VirtualKey is 0x11 or 0xA2 or 0xA3) _ctrlDown = evt.Down;
         if (evt.VirtualKey is 0x12 or 0xA4 or 0xA5) _altDown = evt.Down;
 
-        if (_edge is null || !_edge.IsRemote) return false;
+        if (_edge is null) return false;
+        if (!_edge.IsRemote)
+        {
+            // Peer is controlling this PC: swallow local typing too,
+            // except Ctrl+Alt+Esc which takes control back.
+            if (!_peerControllingMe) return false;
+            if (evt.Down && evt.VirtualKey == 0x1B && _ctrlDown && _altDown)
+            {
+                Ui(TakeOver);
+                return true;
+            }
+            return true;
+        }
 
         var escapeCombo = evt.Down && evt.VirtualKey == 0x1B && _ctrlDown && _altDown;
         var scrollLock = evt.Down && evt.VirtualKey == 0x91;
