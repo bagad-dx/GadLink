@@ -111,6 +111,16 @@ public sealed class EdgeSwitch
         return SwitchAction.None;
     }
 
+    /// <summary>Enter remote mode programmatically (tombol Ambil Alih),
+    /// landing in the middle of the remote screen.</summary>
+    public void ForceEnterCenter()
+    {
+        IsRemote = true;
+        _edgeSinceMs = null;
+        VirtualX = RemoteWidth / 2.0;
+        VirtualY = RemoteHeight / 2.0;
+    }
+
     /// <summary>Force back to local mode (hotkey, disconnect, heartbeat loss).</summary>
     public (int X, int Y) ForceExit()
     {

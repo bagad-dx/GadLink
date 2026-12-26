@@ -18,6 +18,8 @@ public sealed class AppSettings
     public Guid DeviceId { get; set; } = Guid.NewGuid();
     public string DeviceName { get; set; } = Environment.MachineName;
     public bool AllowControl { get; set; }
+    /// <summary>Fitur Saling Kendali: boleh menyeberang dua arah.</summary>
+    public bool MutualControl { get; set; } = true;
     public EdgePosition PeerPosition { get; set; } = EdgePosition.Right;
     public bool AutoConnect { get; set; } = true;
     public string LastPeerIp { get; set; } = "";

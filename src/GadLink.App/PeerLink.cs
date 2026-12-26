@@ -53,6 +53,16 @@ public sealed class PeerLink : IDisposable
     public event Action? StateChanged;
     public event Action<Packet>? RemoteInput;          // apply this input (symmetric session)
     public event Action<bool>? PeerRemoteChanged;      // peer cursor entered/left this PC
+
+    /// <summary>True while our cursor lives on the peer screen. Carried in
+    /// every heartbeat so a single lost RemoteExit packet can never leave
+    /// the peer locked out of crossing back (proven on the user's laptop:
+    /// PC crossed in, exit packet lost, laptop could not cross to PC).</summary>
+    public bool LocalRemote { get; set; }
+    public bool PeerMutualControl { get; private set; } = true;
+    public event Action? TakeoverRequested;
+    public event Action<bool>? PeerMutualChanged;
+    private bool _peerRemote;
     public event Action<string>? ClipboardReceived;
     public event Action<string, string>? Discovered;   // name, ip
     public event Action? PairingCodeConsumed;
@@ -242,7 +252,7 @@ public sealed class PeerLink : IDisposable
         _lastMouseSeq = 0;
         var (w, h) = LocalScreenSize();
         SendSession(PacketType.ScreenInfo, Payloads.ScreenInfo(w, h));
-        SendSession(PacketType.Heartbeat, Array.Empty<byte>());
+        SendSession(PacketType.Heartbeat, new[] { (byte)(LocalRemote ? 1 : 0), (byte)(Settings.MutualControl ? 1 : 0) });
         StateChanged?.Invoke();
     }
 
@@ -250,6 +260,8 @@ public sealed class PeerLink : IDisposable
     {
         var wasConnected = IsConnected;
         Role = LinkRole.None;
+        LocalRemote = false;
+        _peerRemote = false;
         _sessionKey = null;
         _peerEndPoint = null;
         PeerName = "";
@@ -318,7 +330,7 @@ public sealed class PeerLink : IDisposable
     private void HeartbeatTick()
     {
         if (!IsConnected) return;
-        SendSession(PacketType.Heartbeat, Array.Empty<byte>());
+        SendSession(PacketType.Heartbeat, new[] { (byte)(LocalRemote ? 1 : 0), (byte)(Settings.MutualControl ? 1 : 0) });
         // Generous timeout: Tailscale/WiFi hiccups should not drop the session
         // (and the remote cursor) every few seconds.
         if (DateTime.UtcNow - _lastSeenUtc > TimeSpan.FromSeconds(8))
@@ -408,6 +420,24 @@ public sealed class PeerLink : IDisposable
         switch (packet.Type)
         {
             case PacketType.Heartbeat:
+                if (packet.Payload.Length > 0)
+                {
+                    var peerRemote = packet.Payload[0] != 0;
+                    if (peerRemote != _peerRemote)
+                    {
+                        _peerRemote = peerRemote;
+                        PeerRemoteChanged?.Invoke(peerRemote);
+                    }
+                    if (packet.Payload.Length > 1)
+                    {
+                        var peerMutual = packet.Payload[1] != 0;
+                        if (peerMutual != PeerMutualControl)
+                        {
+                            PeerMutualControl = peerMutual;
+                            PeerMutualChanged?.Invoke(peerMutual);
+                        }
+                    }
+                }
                 break;
             case PacketType.Bye:
                 EndSession("PC pasangan memutus sambungan");
@@ -431,10 +461,21 @@ public sealed class PeerLink : IDisposable
                 if (Settings.AllowControl) RemoteInput?.Invoke(packet);
                 break;
             case PacketType.RemoteEnter:
-                PeerRemoteChanged?.Invoke(true);
+                if (!_peerRemote)
+                {
+                    _peerRemote = true;
+                    PeerRemoteChanged?.Invoke(true);
+                }
                 break;
             case PacketType.RemoteExit:
-                PeerRemoteChanged?.Invoke(false);
+                if (_peerRemote)
+                {
+                    _peerRemote = false;
+                    PeerRemoteChanged?.Invoke(false);
+                }
+                break;
+            case PacketType.TakeoverRequest:
+                TakeoverRequested?.Invoke();
                 break;
             case PacketType.ClipboardText:
                 HandleClipboardChunk(packet.Payload);

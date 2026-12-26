@@ -66,6 +66,10 @@ public sealed class MainForm : Form
     private readonly TextBox _phonePairAddress = new();
     private readonly TextBox _phonePairCode = new();
     private readonly Label _touchpadUrl = new();
+    private readonly ToggleSwitch _mutualControl = new();
+    private readonly Label _mutualStatus = new();
+    private readonly Button _takeoverButton = new();
+    private readonly Button _releaseButton = new();
     private readonly NotifyIcon _tray = new();
     private readonly System.Windows.Forms.Timer _autoConnectTimer = new() { Interval = 5000 };
     private readonly System.Windows.Forms.Timer _edgeTimer = new() { Interval = 50 };
@@ -80,6 +84,7 @@ public sealed class MainForm : Form
     private bool _ctrlDown;
     private bool _altDown;
     private bool _peerControllingMe;
+    private bool _pendingTakeover;
     private bool _exiting;
 
     // Clipboard loop suppression
@@ -182,6 +187,7 @@ public sealed class MainForm : Form
         }
 
         var computersPage = MakePage("komputer");
+        var mutualPage = MakePage("saling");
         var phonePage = MakePage("hp");
         var devicesPage = MakePage("perangkat");
         var settingsPage = MakePage("pengaturan");
@@ -205,10 +211,11 @@ public sealed class MainForm : Form
         }
 
         AddNav("komputer", "Komputer", 104);
-        AddNav("hp", "HP", 154);
-        AddNav("perangkat", "Perangkat", 204);
-        AddNav("pengaturan", "Pengaturan", 254);
-        AddNav("panduan", "Panduan", 304);
+        AddNav("saling", "Saling Kendali", 154);
+        AddNav("hp", "HP", 204);
+        AddNav("perangkat", "Perangkat", 254);
+        AddNav("pengaturan", "Pengaturan", 304);
+        AddNav("panduan", "Panduan", 354);
         computersPage.Visible = true;
         navButtons["komputer"].Selected = true;
 
@@ -307,6 +314,40 @@ public sealed class MainForm : Form
             "Kode hanya untuk pairing pertama. Sesudah dipercaya, sambungan berikutnya otomatis tanpa kode.",
             20, 178, 312));
         computersPage.Controls.Add(allowCard);
+
+
+        // ---------------- page: Saling Kendali ----------------
+        mutualPage.Controls.Add(PageTitle("Saling Kendali",
+            "Fitur khusus kendali dua arah: PC dan laptop bisa bergantian mengendalikan."));
+        var mutualCard = Card(0, 78, 720, 300);
+        mutualCard.Controls.Add(CardTitle("Saling mengendalikan dua arah", 20, 14));
+        _mutualControl.Text = "Aktifkan saling kendali";
+        _mutualControl.Location = new Point(20, 52);
+        _mutualControl.Size = new Size(420, 28);
+        _mutualControl.BackColor = Theme.Card;
+        mutualCard.Controls.Add(_mutualControl);
+        mutualCard.Controls.Add(Hint(
+            "Syaratnya toggle ini harus NYALA DI KEDUA DEVICE. Nyala di dua-duanya: kursor boleh menyeberang dua arah lewat tepi layar. " +
+            "Mati: tidak ada yang menyeberang, kendali yang sedang jalan dilepaskan.",
+            20, 86, 680));
+        _mutualStatus.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
+        _mutualStatus.ForeColor = Theme.Accent;
+        _mutualStatus.Location = new Point(20, 138);
+        _mutualStatus.Size = new Size(680, 34);
+        _mutualStatus.BackColor = Theme.Card;
+        mutualCard.Controls.Add(_mutualStatus);
+        StylePrimary(_takeoverButton, "Ambil alih PC sebelah", 20, 192, 220);
+        _takeoverButton.Click += (_, _) => TakeOver();
+        mutualCard.Controls.Add(_takeoverButton);
+        StyleGhost(_releaseButton, "Lepaskan kendali", 256, 192, 200);
+        _releaseButton.Click += (_, _) => ReleaseControl();
+        mutualCard.Controls.Add(_releaseButton);
+        mutualCard.Controls.Add(Hint(
+            "Ambil alih: kursor langsung pindah mengendalikan PC sebelah tanpa geser ke tepi. " +
+            "Kalau PC sebelah sedang mengendalikan PC ini, dia diminta lepaskan dulu, lalu giliranmu. " +
+            "Lepaskan: kursor pulang, atau minta PC sebelah berhenti mengendalikan PC ini.",
+            20, 240, 680));
+        mutualPage.Controls.Add(mutualCard);
 
         // ---------------- page: HP ----------------
         phonePage.Controls.Add(PageTitle("HP",
@@ -703,10 +744,31 @@ public sealed class MainForm : Form
         _link.PeerRemoteChanged += entered => Ui(() =>
         {
             _peerControllingMe = entered;
+            if (!entered && _pendingTakeover)
+            {
+                _pendingTakeover = false;
+                TakeOver();
+            }
             Log(entered
                 ? $"Kursor {_link.PeerName} menyeberang ke PC ini."
                 : $"Kursor {_link.PeerName} kembali ke PC-nya.");
             UpdateStatus();
+        });
+        _link.PeerMutualChanged += on => Ui(() =>
+        {
+            Log(on
+                ? $"Saling kendali di {_link.PeerName} dinyalakan."
+                : $"Saling kendali di {_link.PeerName} dimatikan.");
+            if (!on && _edge?.IsRemote == true) ExitRemoteMode(restoreCursor: true);
+            UpdateStatus();
+        });
+        _link.TakeoverRequested += () => Ui(() =>
+        {
+            if (_edge?.IsRemote == true)
+            {
+                ExitRemoteMode(restoreCursor: true);
+                Log($"{_link.PeerName} mengambil alih, kendali dilepaskan.");
+            }
         });
         _files.Log += message => Ui(() => Log(message));
         _phone.Log += message => Ui(() => Log(message));
@@ -745,6 +807,22 @@ public sealed class MainForm : Form
             Settings.AutoConnect = _autoConnect.Checked;
             _store.Save();
         };
+        _mutualControl.CheckedChanged += (_, _) =>
+        {
+            Settings.MutualControl = _mutualControl.Checked;
+            _store.Save();
+            if (!Settings.MutualControl)
+            {
+                _pendingTakeover = false;
+                if (_edge?.IsRemote == true) ExitRemoteMode(restoreCursor: true);
+                if (_peerControllingMe)
+                    _link.SendSession(PacketType.TakeoverRequest, Array.Empty<byte>());
+            }
+            Log(Settings.MutualControl
+                ? "Saling kendali diaktifkan."
+                : "Saling kendali dimatikan.");
+            UpdateStatus();
+        };
         _startWithWindows.CheckedChanged += (_, _) => SetStartWithWindows(_startWithWindows.Checked);
 
         _autoConnectTimer.Tick += async (_, _) =>
@@ -762,7 +840,7 @@ public sealed class MainForm : Form
         _edgeTimer.Tick += (_, _) =>
         {
             if (_edge is null || _edge.IsRemote || !_link.IsConnected
-                || _peerControllingMe)
+                || _peerControllingMe || !Settings.MutualControl || !_link.PeerMutualControl)
                 return;
             if (!Native.GetCursorPos(out var pos)) return;
             var vs = SystemInformation.VirtualScreen;
@@ -794,6 +872,7 @@ public sealed class MainForm : Form
         _peerIp.Text = Settings.LastPeerIp;
         RefreshPositionButtons();
         _autoConnect.Checked = Settings.AutoConnect;
+        _mutualControl.Checked = Settings.MutualControl;
         _startWithWindows.Checked = IsStartWithWindows();
         _pairingCode.Text = _link.CurrentPairingCode;
     }
@@ -832,6 +911,7 @@ public sealed class MainForm : Form
         // StateChanged also fires for screen-info updates mid-session; only act
         // on actual role transitions so a live remote session is never reset.
         var role = _link.IsConnected ? _link.Role : LinkRole.None;
+        if (role == LinkRole.None) _peerControllingMe = false;
         if (role == _lastRole)
         {
             if (_edge is not null)
@@ -908,6 +988,21 @@ public sealed class MainForm : Form
             _arrowLabel.ForeColor = Theme.Muted;
             _sidebarStatus.Text = "○ Belum terhubung";
         }
+        _mutualStatus.Text = !_link.IsConnected
+            ? "Belum terhubung ke PC sebelah"
+            : !Settings.MutualControl
+                ? "Saling kendali: MATI di PC ini"
+                : !_link.PeerMutualControl
+                    ? $"Saling kendali: MATI di {_link.PeerName} (harus nyala di dua device)"
+                : _edge?.IsRemote == true
+                    ? $"Kamu sedang mengendalikan {_link.PeerName}"
+                    : _peerControllingMe
+                        ? $"{_link.PeerName} sedang mengendalikan PC ini"
+                        : $"Terhubung ke {_link.PeerName} — tidak ada yang mengendalikan";
+        _takeoverButton.Enabled = _link.IsConnected && Settings.MutualControl && _link.PeerMutualControl
+            && _edge?.IsRemote != true;
+        _releaseButton.Enabled = _link.IsConnected
+            && (_edge?.IsRemote == true || _peerControllingMe);
         _disconnectButton.Enabled = _link.IsConnected;
         _tray.Text = _link.IsConnected ? $"GadLink — terhubung ke {_link.PeerName}" : "GadLink";
     }
@@ -947,6 +1042,7 @@ public sealed class MainForm : Form
         if (evt.Injected) return false;
         if (_edge is null || !_link.IsConnected) return false;
         if (_peerControllingMe && !_edge.IsRemote) return false;
+        if ((!Settings.MutualControl || !_link.PeerMutualControl) && !_edge.IsRemote) return false;
         var vs = SystemInformation.VirtualScreen;
         var relX = evt.X - vs.Left;
         var relY = evt.Y - vs.Top;
@@ -1049,6 +1145,44 @@ public sealed class MainForm : Form
                 _link.RemoteScreenWidth, _link.RemoteScreenHeight));
     }
 
+    private void TakeOver()
+    {
+        if (!_link.IsConnected || _edge is null || _edge.IsRemote) return;
+        if (!Settings.MutualControl || !_link.PeerMutualControl)
+        {
+            Log(!Settings.MutualControl
+                ? "Saling kendali mati di PC ini. Nyalakan dulu toggle-nya."
+                : $"Saling kendali mati di {_link.PeerName}. Nyalakan toggle-nya di sana dulu.");
+            return;
+        }
+        if (_peerControllingMe)
+        {
+            _pendingTakeover = true;
+            _link.SendSession(PacketType.TakeoverRequest, Array.Empty<byte>());
+            Log($"Meminta {_link.PeerName} melepaskan kendali...");
+            return;
+        }
+        _edge.ForceEnterCenter();
+        EnterRemoteMode(SystemInformation.VirtualScreen);
+        UpdateStatus();
+    }
+
+    private void ReleaseControl()
+    {
+        _pendingTakeover = false;
+        if (_edge?.IsRemote == true)
+        {
+            ExitRemoteMode(restoreCursor: true);
+            Log("Kendali dilepaskan, kursor pulang.");
+        }
+        else if (_peerControllingMe)
+        {
+            _link.SendSession(PacketType.TakeoverRequest, Array.Empty<byte>());
+            Log($"Meminta {_link.PeerName} berhenti mengendalikan PC ini...");
+        }
+        UpdateStatus();
+    }
+
     private void EnterRemoteMode(Rectangle virtualScreen)
     {
         RecenterCursor(virtualScreen);
@@ -1060,6 +1194,7 @@ public sealed class MainForm : Form
             for (var i = 0; i < 10 && Native.ShowCursor(false) >= 0; i++) { }
             _cursorHidden = true;
         }
+        _link.LocalRemote = true;
         _link.SendSession(PacketType.RemoteEnter, Array.Empty<byte>());
         _link.SendSession(PacketType.MouseMoveAbs,
             Payloads.MouseMoveAbs(_edge!.VirtualX, _edge.VirtualY,
@@ -1074,6 +1209,7 @@ public sealed class MainForm : Form
         {
             foreach (var vk in new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C })
                 _link.SendSession(PacketType.Key, Payloads.Key(vk, 0, false, false));
+            _link.LocalRemote = false;
             _link.SendSession(PacketType.RemoteExit, Array.Empty<byte>());
         }
         if (_cursorHidden)
