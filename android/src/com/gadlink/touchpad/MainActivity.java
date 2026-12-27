@@ -1,117 +1,325 @@
 package com.gadlink.touchpad;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
-import java.net.InetAddress;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** GadLink Touchpad: HP mengendalikan PC lewat server touchpad GadLink. */
 public class MainActivity extends Activity {
+    // UI v2 terang.
+    private static final int BG = Color.rgb(246, 248, 247);
+    private static final int CARD = Color.WHITE;
+    private static final int INK = Color.rgb(18, 32, 29);
+    private static final int MUTED = Color.rgb(110, 124, 120);
+    private static final int FAINT = Color.rgb(226, 232, 230);
+    private static final int TEAL = Color.rgb(13, 118, 110);
+    private static final int TEAL_DARK = Color.rgb(10, 95, 89);
+    private static final int TEAL_SOFT = Color.rgb(224, 242, 240);
+    private static final int GREEN = Color.rgb(34, 197, 94);
+    private static final int RED = Color.rgb(220, 38, 38);
+
+    private static final int CONN_OFF = 0;
+    private static final int CONN_ON = 1;
+    private static final int CONN_BUSY = 2;
+
     private final ExecutorService net = Executors.newSingleThreadExecutor();
     private EditText ipField;
     private EditText tokenField;
     private EditText textField;
     private TextView status;
+    private TextView statusText;
+    private TextView targetText;
+    private View statusDot;
+    private ProgressBar scanProgress;
+    private Button scanButton;
+    private int connState = CONN_OFF;
+    private String lastHeader = "";
+    private String lastMessage = "";
+    private boolean suppressType;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        SharedPreferences prefs = getSharedPreferences("gadlink", MODE_PRIVATE);
+        final SharedPreferences prefs = getSharedPreferences("gadlink", MODE_PRIVATE);
+
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        if (Build.VERSION.SDK_INT >= 23) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0B1220"));
-        root.setPadding(36, 36, 36, 36);
+        root.setBackgroundColor(BG);
+        root.setPadding(dp(18), dp(14), dp(18), dp(12));
 
+        // Header: logo + GadLink + titik status + teks status.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        int logoId = getResources().getIdentifier(
+                "ic_launcher", "mipmap", getPackageName());
+        if (logoId != 0) {
+            logo.setImageResource(logoId);
+        } else {
+            logo.setBackground(rounded(TEAL, 12, 0, 0));
+        }
+        logo.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        header.addView(logo);
         TextView title = new TextView(this);
-        title.setText("GadLink Touchpad");
-        title.setTextColor(Color.parseColor("#5EEAD4"));
-        title.setTextSize(24);
-        root.addView(title);
+        title.setText("GadLink");
+        title.setTextColor(INK);
+        title.setTextSize(22);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        titleParams.setMargins(dp(10), 0, 0, 0);
+        title.setLayoutParams(titleParams);
+        header.addView(title);
+        statusDot = new View(this);
+        statusDot.setBackground(oval(RED));
+        statusDot.setLayoutParams(new LinearLayout.LayoutParams(dp(10), dp(10)));
+        header.addView(statusDot);
+        statusText = new TextView(this);
+        statusText.setText("Belum tersambung");
+        statusText.setTextColor(MUTED);
+        statusText.setTextSize(13);
+        LinearLayout.LayoutParams statusTextParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        statusTextParams.setMargins(dp(6), 0, 0, 0);
+        statusText.setLayoutParams(statusTextParams);
+        header.addView(statusText);
+        root.addView(header);
 
-        status = new TextView(this);
-        status.setText("Isi IP PC + token dari menu HP GadLink, lalu Simpan. "
-                + "Di GadLink PC klik Nyalakan touchpad dulu.");
-        status.setTextColor(Color.parseColor("#94A3B8"));
-        status.setPadding(0, 12, 0, 20);
-        root.addView(status);
+        // Baris PC tujuan.
+        targetText = new TextView(this);
+        targetText.setTextColor(MUTED);
+        targetText.setTextSize(13);
+        LinearLayout.LayoutParams targetParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        targetParams.setMargins(0, dp(8), 0, 0);
+        targetText.setLayoutParams(targetParams);
+        root.addView(targetText);
 
-        ipField = field("IP PC, contoh 192.168.100.10");
+        // Kartu koneksi: IP + token rapi, Scan menonjol, pesan status.
+        LinearLayout connCard = card();
+        LinearLayout.LayoutParams connParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        connParams.setMargins(0, dp(10), 0, 0);
+        connCard.setLayoutParams(connParams);
+
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.HORIZONTAL);
+        TextView ipLabel = label("IP PC");
+        ipLabel.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f));
+        labels.addView(ipLabel);
+        TextView tokenLabel = label("Token · diisi sekali");
+        LinearLayout.LayoutParams tokenLabelParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tokenLabelParams.setMargins(dp(8), 0, 0, 0);
+        tokenLabel.setLayoutParams(tokenLabelParams);
+        labels.addView(tokenLabel);
+        connCard.addView(labels);
+
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams fieldsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        fieldsParams.setMargins(0, dp(6), 0, 0);
+        fields.setLayoutParams(fieldsParams);
+        ipField = field("192.168.100.10");
+        ipField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         ipField.setText(prefs.getString("ip", ""));
-        root.addView(ipField);
-        tokenField = field("Token dari alamat touchpad GadLink (sesudah t=)");
+        ipField.setLayoutParams(new LinearLayout.LayoutParams(0, dp(46), 1.1f));
+        fields.addView(ipField);
+        tokenField = field("Token dari menu HP");
+        tokenField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         tokenField.setText(prefs.getString("token", ""));
-        root.addView(tokenField);
+        LinearLayout.LayoutParams tokenParams =
+                new LinearLayout.LayoutParams(0, dp(46), 1f);
+        tokenParams.setMargins(dp(8), 0, 0, 0);
+        tokenField.setLayoutParams(tokenParams);
+        fields.addView(tokenField);
+        connCard.addView(fields);
 
-        Button scan = button("Scan PC di WiFi");
-        scan.setOnClickListener(v -> scanPcs(prefs));
-        root.addView(scan);
-
-        Button save = button("Simpan & sambungkan");
+        LinearLayout connButtons = new LinearLayout(this);
+        connButtons.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams connButtonsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        connButtonsParams.setMargins(0, dp(10), 0, 0);
+        connButtons.setLayoutParams(connButtonsParams);
+        scanButton = primaryButton("Scan PC di WiFi");
+        scanButton.setLayoutParams(new LinearLayout.LayoutParams(0, dp(50), 1.5f));
+        scanButton.setOnClickListener(v -> scanPcs(prefs));
+        connButtons.addView(scanButton);
+        Button save = whiteButton("Simpan");
+        LinearLayout.LayoutParams saveParams =
+                new LinearLayout.LayoutParams(0, dp(50), 1f);
+        saveParams.setMargins(dp(8), 0, 0, 0);
+        save.setLayoutParams(saveParams);
         save.setOnClickListener(v -> {
-            prefs.edit()
-                    .putString("ip", ipField.getText().toString().trim())
-                    .putString("token", tokenField.getText().toString().trim())
-                    .apply();
-            status.setText("Tersimpan. Geser jari di kotak bawah untuk gerakkan kursor PC.");
-            Toast.makeText(this, "Tersimpan", Toast.LENGTH_SHORT).show();
+            String ip = cleanIp(ipField.getText().toString());
+            String token = tokenField.getText().toString().trim();
+            ipField.setText(ip);
+            prefs.edit().putString("ip", ip).putString("token", token).apply();
+            refreshTarget(prefs);
+            if (ip.isEmpty() || token.isEmpty()) {
+                setConn(CONN_OFF, "Belum tersambung",
+                        "IP PC dan token belum lengkap. Scan PC di WiFi untuk "
+                                + "mengisi IP otomatis, token diisi sekali dari "
+                                + "menu HP GadLink.");
+                return;
+            }
+            checkConnection(ip, token,
+                    "Tersambung ke " + ip + ". Geser di area touchpad untuk "
+                            + "menggerakkan kursor PC.");
         });
-        root.addView(save);
+        connButtons.addView(save);
+        connCard.addView(connButtons);
 
-        TextView pad = new TextView(this);
-        pad.setText("Geser jari = kursor PC\nKetuk = klik kiri · tahan = klik kanan\nDua jari geser = scroll");
-        pad.setTextColor(Color.parseColor("#5EEAD4"));
+        LinearLayout messageRow = new LinearLayout(this);
+        messageRow.setOrientation(LinearLayout.HORIZONTAL);
+        messageRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        messageParams.setMargins(0, dp(10), 0, 0);
+        messageRow.setLayoutParams(messageParams);
+        scanProgress = new ProgressBar(this);
+        scanProgress.setIndeterminate(true);
+        if (Build.VERSION.SDK_INT >= 21) {
+            scanProgress.setIndeterminateTintList(
+                    android.content.res.ColorStateList.valueOf(TEAL));
+        }
+        scanProgress.setVisibility(View.GONE);
+        scanProgress.setLayoutParams(new LinearLayout.LayoutParams(dp(18), dp(18)));
+        messageRow.addView(scanProgress);
+        status = new TextView(this);
+        status.setTextColor(MUTED);
+        status.setTextSize(12.5f);
+        status.setMaxLines(2);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status.setMinHeight(dp(18));
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        statusParams.setMargins(dp(8), 0, 0, 0);
+        status.setLayoutParams(statusParams);
+        messageRow.addView(status);
+        connCard.addView(messageRow);
+        root.addView(connCard);
+
+        // Area touchpad: kartu putih besar bersih.
+        LinearLayout pad = new LinearLayout(this);
+        pad.setOrientation(LinearLayout.VERTICAL);
         pad.setGravity(Gravity.CENTER);
-        pad.setTextSize(17);
-        pad.setBackgroundColor(Color.parseColor("#111C30"));
+        pad.setBackground(rounded(CARD, 24, FAINT, 1));
         LinearLayout.LayoutParams padParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        padParams.setMargins(0, 28, 0, 20);
+        padParams.setMargins(0, dp(14), 0, 0);
         pad.setLayoutParams(padParams);
+        TextView padHint = padText("Geser untuk menggerakkan kursor", 16, MUTED);
+        pad.addView(padHint);
+        TextView padHint2 = padText("Ketuk klik kiri · tahan klik kanan", 13.5f, MUTED);
+        LinearLayout.LayoutParams hint2Params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        hint2Params.setMargins(0, dp(6), 0, 0);
+        padHint2.setLayoutParams(hint2Params);
+        pad.addView(padHint2);
+        TextView padHint3 = padText("Dua jari geser = scroll", 12.5f, MUTED);
+        LinearLayout.LayoutParams hint3Params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        hint3Params.setMargins(0, dp(4), 0, 0);
+        padHint3.setLayoutParams(hint3Params);
+        pad.addView(padHint3);
         pad.setOnTouchListener(new PadListener());
         root.addView(pad);
 
+        // Grid klik/scroll: putih, sama tinggi, weight agar tidak tumpang tindih.
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        Button left = button("Klik kiri");
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.setMargins(0, dp(12), 0, 0);
+        row.setLayoutParams(rowParams);
+        Button left = whiteButton("Klik kiri");
         left.setOnClickListener(v -> post("/click?b=0", ""));
-        Button right = button("Klik kanan");
+        Button right = whiteButton("Klik kanan");
         right.setOnClickListener(v -> post("/click?b=1", ""));
-        Button up = button("Scroll atas");
+        Button up = whiteButton("Scroll atas");
         up.setOnClickListener(v -> post("/scroll?d=240", ""));
-        Button down = button("Scroll bawah");
+        Button down = whiteButton("Scroll bawah");
         down.setOnClickListener(v -> post("/scroll?d=-240", ""));
-        for (Button b : new Button[]{left, right, up, down}) {
-            b.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button[] grid = new Button[]{left, right, up, down};
+        for (int i = 0; i < grid.length; i++) {
+            LinearLayout.LayoutParams p =
+                    new LinearLayout.LayoutParams(0, dp(54), 1f);
+            if (i > 0) p.setMargins(dp(8), 0, 0, 0);
+            grid[i].setLayoutParams(p);
+            row.addView(grid[i]);
         }
-        row.addView(left);
-        row.addView(right);
-        row.addView(up);
-        row.addView(down);
         root.addView(row);
 
-        textField = field("Ketik untuk PC (langsung terkirim)...");
+        // Kartu ketik: kolom + catatan + Enter/Hapus.
+        LinearLayout typeCard = card();
+        LinearLayout.LayoutParams typeParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        typeParams.setMargins(0, dp(12), 0, 0);
+        typeCard.setLayoutParams(typeParams);
+        textField = new EditText(this);
+        textField.setHint("Ketik untuk PC");
+        textField.setHintTextColor(MUTED);
+        textField.setTextColor(INK);
+        textField.setTextSize(15);
+        textField.setSingleLine(true);
+        textField.setBackgroundColor(Color.TRANSPARENT);
+        textField.setPadding(0, dp(4), 0, dp(10));
+        textField.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         // No composing/suggestions: Gboard otherwise holds characters
         // back and the watcher only fires in batches, not real-time.
         textField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
@@ -125,6 +333,7 @@ public class MainActivity extends Activity {
                 before = s.toString();
             }
             @Override public void onTextChanged(CharSequence s, int start, int beforeCount, int count) {
+                if (suppressType) return;
                 String now = s.toString();
                 if (now.length() > before.length() && now.startsWith(before)) {
                     post("/type", now.substring(before.length()));
@@ -142,34 +351,70 @@ public class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(android.text.Editable s) { }
         });
-        root.addView(textField);
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        Button send = button("Kirim teks");
-        send.setOnClickListener(v -> {
+        typeCard.addView(textField);
+        View divider = new View(this);
+        divider.setBackgroundColor(FAINT);
+        divider.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+        typeCard.addView(divider);
+        LinearLayout typeRow = new LinearLayout(this);
+        typeRow.setOrientation(LinearLayout.HORIZONTAL);
+        typeRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams typeRowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        typeRowParams.setMargins(0, dp(10), 0, 0);
+        typeRow.setLayoutParams(typeRowParams);
+        TextView typeNote = new TextView(this);
+        typeNote.setText("Langsung terkirim per huruf");
+        typeNote.setTextColor(MUTED);
+        typeNote.setTextSize(12.5f);
+        typeNote.setMaxLines(2);
+        typeNote.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        typeNote.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        typeRow.addView(typeNote);
+        Button clear = whiteButton("Bersihkan");
+        clear.setTextSize(12.5f);
+        clear.setTextColor(TEAL);
+        clear.setLayoutParams(new LinearLayout.LayoutParams(dp(76), dp(40)));
+        clear.setOnClickListener(v -> {
             // Text already sent per character; just clear the field
             // without triggering backspaces.
+            suppressType = true;
             textField.setText("");
+            suppressType = false;
         });
-        Button enter = button("Enter");
+        typeRow.addView(clear);
+        Button enter = whiteButton("Enter");
+        LinearLayout.LayoutParams enterParams =
+                new LinearLayout.LayoutParams(dp(64), dp(40));
+        enterParams.setMargins(dp(8), 0, 0, 0);
+        enter.setLayoutParams(enterParams);
         enter.setOnClickListener(v -> post("/key?vk=13", ""));
-        Button del = button("Hapus");
+        typeRow.addView(enter);
+        Button del = whiteButton("Hapus");
+        LinearLayout.LayoutParams delParams =
+                new LinearLayout.LayoutParams(dp(64), dp(40));
+        delParams.setMargins(dp(8), 0, 0, 0);
+        del.setLayoutParams(delParams);
         del.setOnClickListener(v -> post("/key?vk=8", ""));
-        for (Button b : new Button[]{send, enter, del}) {
-            b.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        }
-        row2.addView(send);
-        row2.addView(enter);
-        row2.addView(del);
-        root.addView(row2);
+        typeRow.addView(del);
+        typeCard.addView(typeRow);
+        root.addView(typeCard);
 
-        Button download = button("Unduh file dari PC");
+        // Unduh file + catatan WiFi lokal.
+        Button download = primaryButton("Unduh file dari PC");
+        LinearLayout.LayoutParams downloadParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
+        downloadParams.setMargins(0, dp(12), 0, 0);
+        download.setLayoutParams(downloadParams);
         download.setOnClickListener(v -> {
-            String ip = prefs.getString("ip", "");
-            String token = prefs.getString("token", "");
+            String ip = cleanIp(ipField.getText().toString());
+            String token = tokenField.getText().toString().trim();
             if (ip.isEmpty() || token.isEmpty()) {
-                status.setText("Isi IP dan token dulu, lalu Simpan.");
+                setConn(CONN_OFF, "Belum tersambung",
+                        "Isi IP dan token dulu, lalu Simpan.");
                 return;
             }
             String url = "http://" + ip + ":47823/download?t=" + token;
@@ -177,15 +422,217 @@ public class MainActivity extends Activity {
                     android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
         });
         root.addView(download);
+        TextView footer = new TextView(this);
+        footer.setText("WiFi lokal · tanpa kuota");
+        footer.setTextColor(MUTED);
+        footer.setTextSize(12);
+        footer.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        footerParams.setMargins(0, dp(10), 0, 0);
+        footer.setLayoutParams(footerParams);
+        root.addView(footer);
 
         setContentView(root);
+
+        refreshTarget(prefs);
+        String savedIp = cleanIp(prefs.getString("ip", ""));
+        String savedToken = prefs.getString("token", "").trim();
+        if (!savedIp.isEmpty() && !savedToken.isEmpty()) {
+            checkConnection(savedIp, savedToken,
+                    "Tersambung ke " + savedIp + ". Geser di area touchpad "
+                            + "untuk menggerakkan kursor PC.");
+        } else {
+            setConn(CONN_OFF, "Belum tersambung",
+                    "Tekan Scan PC di WiFi (GadLink di PC harus nyala, "
+                            + "touchpad aktif), token diisi sekali dari menu "
+                            + "HP GadLink.");
+        }
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable rounded(int fill, float radiusDp,
+                                     int strokeColor, int strokeDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.RECTANGLE);
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) drawable.setStroke(dp(strokeDp), strokeColor);
+        return drawable;
+    }
+
+    private GradientDrawable oval(int fill) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.OVAL);
+        drawable.setColor(fill);
+        return drawable;
+    }
+
+    private StateListDrawable buttonBackground(boolean primary) {
+        StateListDrawable states = new StateListDrawable();
+        if (primary) {
+            states.addState(new int[]{android.R.attr.state_pressed},
+                    rounded(TEAL_DARK, 16, 0, 0));
+            states.addState(new int[]{-android.R.attr.state_enabled},
+                    rounded(Color.rgb(148, 184, 179), 16, 0, 0));
+            states.addState(new int[]{}, rounded(TEAL, 16, 0, 0));
+        } else {
+            states.addState(new int[]{android.R.attr.state_pressed},
+                    rounded(TEAL_SOFT, 16, FAINT, 1));
+            states.addState(new int[]{}, rounded(CARD, 16, FAINT, 1));
+        }
+        return states;
+    }
+
+    private LinearLayout card() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(CARD, 20, FAINT, 1));
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        return card;
+    }
+
+    private TextView label(String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(MUTED);
+        label.setTextSize(12);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        return label;
+    }
+
+    private TextView padText(String text, float size, int color) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextColor(color);
+        view.setTextSize(size);
+        view.setGravity(Gravity.CENTER);
+        view.setClickable(false);
+        view.setFocusable(false);
+        return view;
+    }
+
+    private EditText field(String hint) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setHintTextColor(MUTED);
+        field.setTextColor(INK);
+        field.setTextSize(14);
+        field.setSingleLine(true);
+        field.setBackground(rounded(BG, 12, FAINT, 1));
+        field.setPadding(dp(12), 0, dp(12), 0);
+        return field;
+    }
+
+    private Button baseButton(String text, boolean primary) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextSize(primary ? 15 : 13.5f);
+        button.setTextColor(primary ? Color.WHITE : INK);
+        if (primary) button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setBackground(buttonBackground(primary));
+        button.setPadding(dp(6), 0, dp(6), 0);
+        button.setMaxLines(2);
+        button.setGravity(Gravity.CENTER);
+        return button;
+    }
+
+    private Button primaryButton(String text) {
+        return baseButton(text, true);
+    }
+
+    private Button whiteButton(String text) {
+        return baseButton(text, false);
+    }
+
+    private String cleanIp(String raw) {
+        String ip = raw == null ? "" : raw.trim();
+        if (ip.startsWith("http://")) ip = ip.substring(7);
+        if (ip.startsWith("https://")) ip = ip.substring(8);
+        if (ip.contains(":")) ip = ip.substring(0, ip.indexOf(':'));
+        if (ip.contains("/")) ip = ip.substring(0, ip.indexOf('/'));
+        return ip.trim();
+    }
+
+    private void refreshTarget(SharedPreferences prefs) {
+        String ip = cleanIp(ipField.getText().toString());
+        String name = prefs.getString("pc_name", "");
+        if (ip.isEmpty()) {
+            targetText.setText("Belum ada PC tujuan");
+        } else if (!name.isEmpty() && ip.equals(cleanIp(prefs.getString("ip", "")))) {
+            targetText.setText(name + " · " + ip);
+        } else {
+            targetText.setText("PC · " + ip);
+        }
+    }
+
+    /** Header dot + teks + pesan; message null = pesan lama dipertahankan. */
+    private void setConn(int state, String header, String message) {
+        if (state == connState && header.equals(lastHeader)
+                && (message == null || message.equals(lastMessage))) {
+            return;
+        }
+        connState = state;
+        lastHeader = header;
+        statusDot.setBackground(oval(
+                state == CONN_ON ? GREEN : state == CONN_BUSY ? TEAL : RED));
+        statusText.setText(header);
+        statusText.setTextColor(state == CONN_ON ? INK : MUTED);
+        if (message != null) {
+            lastMessage = message;
+            status.setText(message);
+        }
+    }
+
+    /** Cek hidup ke PC (gerak 0,0 tidak mengubah kursor) sesudah Simpan/scan. */
+    private void checkConnection(final String ip, final String token,
+                                 final String successMessage) {
+        setConn(CONN_BUSY, "Menyambungkan...", "Menyambungkan ke " + ip + "...");
+        net.execute(() -> {
+            try {
+                URL url = new URL("http://" + ip
+                        + ":47823/move?dx=0&dy=0&t=" + token);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(3000);
+                conn.setDoOutput(true);
+                conn.setFixedLengthStreamingMode(0);
+                try (OutputStream out = conn.getOutputStream()) {
+                    out.write(new byte[0]);
+                }
+                int code = conn.getResponseCode();
+                conn.disconnect();
+                if (code == 200) {
+                    runOnUiThread(() ->
+                            setConn(CONN_ON, "Tersambung", successMessage));
+                } else {
+                    runOnUiThread(() -> setConn(CONN_OFF, "Gagal tersambung",
+                            "Gagal (" + code + "). Cek token dan touchpad "
+                                    + "GadLink sudah nyala."));
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> setConn(CONN_OFF, "Tidak tersambung",
+                        "Tidak sampai ke PC " + ip + ". Cek satu WiFi, IP "
+                                + "benar, touchpad GadLink nyala."));
+            }
+        });
     }
 
     // Broadcast GADLINK_SCAN on UDP 47824; every GadLink PC with its
     // touchpad on replies with name|LAN IP|port (never the token).
     // One PC found: fill the IP right away. Several: pick from a list.
-    private void scanPcs(SharedPreferences prefs) {
-        status.setText("Mencari PC GadLink di WiFi...");
+    private void scanPcs(final SharedPreferences prefs) {
+        scanButton.setEnabled(false);
+        scanButton.setText("Mencari PC di WiFi ini...");
+        scanProgress.setVisibility(View.VISIBLE);
+        setConn(CONN_BUSY, "Mencari PC...",
+                "Mencari PC di WiFi ini... Tunggu sebentar, sekitar 3 detik.");
         net.execute(() -> {
             LinkedHashMap<String, String> found = new LinkedHashMap<>();
             try (DatagramSocket socket = new DatagramSocket()) {
@@ -210,73 +657,165 @@ public class MainActivity extends Activity {
                     if (parts.length == 4 && parts[0].equals("GADLINK_PC")) {
                         String ip = parts[2].isEmpty()
                                 ? reply.getAddress().getHostAddress() : parts[2];
-                        found.put(ip, parts[1] + " (" + ip + ")");
+                        found.put(ip, parts[1]);
                     }
                 }
             } catch (Exception e) {
-                runOnUiThread(() -> status.setText(
-                        "Scan gagal. Pastikan HP dan PC satu WiFi."));
+                runOnUiThread(() -> {
+                    finishScanUi();
+                    setConn(CONN_OFF, "Scan gagal",
+                            "Scan gagal. Pastikan HP dan PC satu WiFi.");
+                });
                 return;
             }
             runOnUiThread(() -> {
+                finishScanUi();
                 if (found.isEmpty()) {
-                    status.setText("PC tidak ditemukan. Pastikan GadLink di PC nyala, "
-                            + "touchpad-nya aktif, dan HP-PC satu WiFi.");
+                    setConn(CONN_OFF, "PC tidak ditemukan",
+                            "PC tidak ditemukan. Pastikan GadLink di PC nyala, "
+                                    + "touchpad-nya aktif, dan HP-PC satu WiFi.");
                 } else if (found.size() == 1) {
                     String ip = found.keySet().iterator().next();
                     applyScannedIp(prefs, ip, found.get(ip));
                 } else {
-                    ArrayList<String> ips = new ArrayList<>(found.keySet());
-                    CharSequence[] labels = found.values().toArray(new CharSequence[0]);
-                    new android.app.AlertDialog.Builder(this)
-                            .setTitle("Pilih PC")
-                            .setItems(labels, (dialog, which) ->
-                                    applyScannedIp(prefs, ips.get(which), labels[which].toString()))
-                            .show();
+                    showPcPicker(prefs, found);
                 }
             });
         });
     }
 
-    private void applyScannedIp(SharedPreferences prefs, String ip, String label) {
-        ipField.setText(ip);
-        prefs.edit().putString("ip", ip).apply();
-        status.setText("PC ditemukan: " + label
-                + ". Token tetap dari menu HP GadLink, isi sekali lalu Simpan.");
-        Toast.makeText(this, "IP PC terisi: " + ip, Toast.LENGTH_SHORT).show();
+    private void finishScanUi() {
+        scanButton.setEnabled(true);
+        scanButton.setText("Scan PC di WiFi");
+        scanProgress.setVisibility(View.GONE);
     }
 
-    private EditText field(String hint) {
-        EditText field = new EditText(this);
-        field.setHint(hint);
-        field.setHintTextColor(Color.parseColor("#64748B"));
-        field.setTextColor(Color.WHITE);
-        field.setSingleLine(true);
-        return field;
-    }
-
-    private Button button(String text) {
-        Button button = new Button(this);
-        button.setText(text);
-        button.setTextColor(Color.WHITE);
-        button.setBackgroundColor(Color.parseColor("#0F766E"));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+    private void showPcPicker(final SharedPreferences prefs,
+                              LinkedHashMap<String, String> found) {
+        setConn(CONN_BUSY, "PC ditemukan",
+                "PC ditemukan. Tap PC yang mau dikendalikan.");
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setBackgroundColor(BG);
+        list.setPadding(dp(18), dp(14), dp(18), dp(6));
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Tap PC yang mau dikendalikan.");
+        subtitle.setTextColor(MUTED);
+        subtitle.setTextSize(13.5f);
+        list.addView(subtitle);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("PC ditemukan")
+                .setNegativeButton("Batal", (d, which) ->
+                        setConn(CONN_OFF, "Belum tersambung",
+                                "Pemilihan PC dibatalkan. Tekan Scan PC di "
+                                        + "WiFi untuk mencari lagi."))
+                .create();
+        for (final String ip : found.keySet()) {
+            final String name = found.get(ip);
+            LinearLayout rowView = new LinearLayout(this);
+            rowView.setOrientation(LinearLayout.HORIZONTAL);
+            rowView.setGravity(Gravity.CENTER_VERTICAL);
+            rowView.setBackground(rounded(CARD, 16, FAINT, 1));
+            rowView.setPadding(dp(14), dp(12), dp(14), dp(12));
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowParams.setMargins(0, dp(10), 0, 0);
+            rowView.setLayoutParams(rowParams);
+            TextView icon = new TextView(this);
+            icon.setText("PC");
+            icon.setTextColor(TEAL);
+            icon.setTextSize(13);
+            icon.setTypeface(Typeface.DEFAULT_BOLD);
+            icon.setGravity(Gravity.CENTER);
+            icon.setBackground(rounded(TEAL_SOFT, 12, 0, 0));
+            icon.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+            rowView.addView(icon);
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams textsParams = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            textsParams.setMargins(dp(12), 0, 0, 0);
+            texts.setLayoutParams(textsParams);
+            TextView nameView = new TextView(this);
+            nameView.setText(name);
+            nameView.setTextColor(INK);
+            nameView.setTextSize(16);
+            nameView.setTypeface(Typeface.DEFAULT_BOLD);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(nameView);
+            TextView ipView = new TextView(this);
+            ipView.setText("PC · " + ip);
+            ipView.setTextColor(MUTED);
+            ipView.setTextSize(13);
+            texts.addView(ipView);
+            rowView.addView(texts);
+            View dot = new View(this);
+            dot.setBackground(oval(GREEN));
+            dot.setLayoutParams(new LinearLayout.LayoutParams(dp(10), dp(10)));
+            rowView.addView(dot);
+            TextView chevron = new TextView(this);
+            chevron.setText("›");
+            chevron.setTextColor(MUTED);
+            chevron.setTextSize(20);
+            LinearLayout.LayoutParams chevronParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            chevronParams.setMargins(dp(6), 0, 0, 0);
+            chevron.setLayoutParams(chevronParams);
+            rowView.addView(chevron);
+            rowView.setOnClickListener(v -> {
+                dialog.dismiss();
+                applyScannedIp(prefs, ip, name);
+            });
+            list.addView(rowView);
+        }
+        TextView note = new TextView(this);
+        note.setText("IP langsung terisi otomatis. Token cukup diisi sekali, "
+                + "lalu tersimpan.");
+        note.setTextColor(MUTED);
+        note.setTextSize(12.5f);
+        LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(4, 8, 4, 8);
-        button.setLayoutParams(params);
-        return button;
+        noteParams.setMargins(0, dp(14), 0, dp(8));
+        note.setLayoutParams(noteParams);
+        list.addView(note);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        dialog.setView(scroll);
+        dialog.show();
+    }
+
+    private void applyScannedIp(SharedPreferences prefs, String ip, String name) {
+        String token = tokenField.getText().toString().trim();
+        ipField.setText(ip);
+        prefs.edit()
+                .putString("ip", ip)
+                .putString("pc_name", name)
+                .putString("token", token)
+                .apply();
+        refreshTarget(prefs);
+        Toast.makeText(this, "IP PC terisi: " + ip, Toast.LENGTH_SHORT).show();
+        if (token.isEmpty()) {
+            setConn(CONN_BUSY, "PC ditemukan",
+                    "PC ditemukan: " + name + " (" + ip + "). Isi token sekali "
+                            + "dari menu HP GadLink, lalu Simpan.");
+        } else {
+            checkConnection(ip, token,
+                    "Tersambung ke " + name + " (" + ip + "). Geser di area "
+                            + "touchpad untuk menggerakkan kursor PC.");
+        }
     }
 
     private void post(String path, String body) {
-        String rawIp = ipField.getText().toString().trim();
-        if (rawIp.startsWith("http://")) rawIp = rawIp.substring(7);
-        if (rawIp.contains(":")) rawIp = rawIp.substring(0, rawIp.indexOf(':'));
-        if (rawIp.contains("/")) rawIp = rawIp.substring(0, rawIp.indexOf('/'));
-        final String ip = rawIp;
+        final String ip = cleanIp(ipField.getText().toString());
         String token = tokenField.getText().toString().trim();
         if (ip.isEmpty() || token.isEmpty()) {
-            runOnUiThread(() -> status.setText("IP PC dan token belum diisi."));
+            runOnUiThread(() -> setConn(CONN_OFF, "Belum tersambung",
+                    "IP PC dan token belum diisi. Scan PC di WiFi atau isi "
+                            + "manual, lalu Simpan."));
             return;
         }
         net.execute(() -> {
@@ -296,14 +835,18 @@ public class MainActivity extends Activity {
                     out.write(payload);
                 }
                 int code = conn.getResponseCode();
-                if (code != 200) {
-                    runOnUiThread(() -> status.setText(
-                            "Gagal (" + code + "). Cek token dan touchpad GadLink sudah nyala."));
-                }
                 conn.disconnect();
+                if (code == 200) {
+                    runOnUiThread(() -> setConn(CONN_ON, "Tersambung", null));
+                } else {
+                    runOnUiThread(() -> setConn(CONN_OFF, "Gagal tersambung",
+                            "Gagal (" + code + "). Cek token dan touchpad "
+                                    + "GadLink sudah nyala."));
+                }
             } catch (Exception e) {
-                runOnUiThread(() -> status.setText(
-                        "Tidak sampai ke PC. Cek satu WiFi, IP benar, touchpad GadLink nyala."));
+                runOnUiThread(() -> setConn(CONN_OFF, "Tidak tersambung",
+                        "Tidak sampai ke PC. Cek satu WiFi, IP benar, "
+                                + "touchpad GadLink nyala."));
             }
         });
     }

@@ -25,8 +25,8 @@ public sealed class MainForm : Form
         RawMouseInput.Register(Handle);
         try
         {
-            var dark = 1;
-            // DWMWA_USE_IMMERSIVE_DARK_MODE
+            var dark = 0;
+            // DWMWA_USE_IMMERSIVE_DARK_MODE off: light title bar for the v2 theme.
             DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
         }
         catch
@@ -48,29 +48,38 @@ public sealed class MainForm : Form
     private readonly Label _pairingCode = new();
     private readonly TextBox _peerIp = new();
     private readonly TextBox _peerCode = new();
-    private readonly Button _connectButton = new();
-    private readonly Button _disconnectButton = new();
+    private readonly Button _connectButton = new RoundedButton();
+    private readonly Button _disconnectButton = new RoundedButton();
     private readonly ListBox _discovered = new();
     private readonly ListBox _trusted = new();
     private readonly ToggleSwitch _autoConnect = new();
     private readonly ToggleSwitch _startWithWindows = new();
     private readonly Label _status = new();
+    private readonly Label _statusDot = new();
+    private readonly Label _cursorWhere = new();
+    private readonly Label _controlStatus = new();
+    private readonly Label _positionHint = new();
+    private readonly MonitorVisual _monitorVisual = new();
     private readonly Label _sidebarStatus = new();
+    private readonly Label _sidebarDot = new();
     private readonly Label _thisDeviceName = new();
     private readonly Label _thisDeviceRole = new();
     private readonly Label _peerDeviceName = new();
     private readonly Label _peerDeviceInfo = new();
-    private readonly Label _arrowLabel = new();
     private readonly Dictionary<EdgePosition, Button> _positionButtons = new();
     private readonly TextBox _log = new();
     private readonly TextBox _phonePairAddress = new();
     private readonly TextBox _phonePairCode = new();
     private readonly Label _touchpadUrl = new();
+    private readonly Label _touchpadState = new();
     private readonly ToggleSwitch _mutualControl = new();
     private readonly Label _mutualStatus = new();
-    private readonly Button _takeoverButton = new();
-    private readonly Button _releaseButton = new();
-    private readonly Button _touchButton = new();
+    private readonly Label _mutualDetail = new();
+    private readonly Label _mutualThisState = new();
+    private readonly Label _mutualPeerState = new();
+    private readonly Button _takeoverButton = new RoundedButton();
+    private readonly Button _releaseButton = new RoundedButton();
+    private readonly Button _touchButton = new RoundedButton();
     private readonly NotifyIcon _tray = new();
     private readonly System.Windows.Forms.Timer _autoConnectTimer = new() { Interval = 5000 };
     private readonly System.Windows.Forms.Timer _edgeTimer = new() { Interval = 50 };
@@ -126,9 +135,9 @@ public sealed class MainForm : Form
 
     private void BuildUi()
     {
-        Text = "GadLink — satu mouse & keyboard untuk PC dan laptop";
-        Size = new Size(1040, 700);
-        MinimumSize = new Size(920, 620);
+        Text = "GadLink \u2014 satu mouse & keyboard untuk PC dan laptop";
+        Size = new Size(1080, 760);
+        MinimumSize = new Size(1040, 640);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 9.5f);
         BackColor = Theme.Bg;
@@ -142,14 +151,20 @@ public sealed class MainForm : Form
             // Icon is cosmetic; never block startup on it.
         }
 
-        // ---------------- sidebar ----------------
-        var sidebar = new Panel { Dock = DockStyle.Left, Width = 222, BackColor = Theme.Sidebar };
+        // ---------------- sidebar (slim, white) ----------------
+        var sidebar = new Panel { Dock = DockStyle.Left, Width = 212, BackColor = Theme.Sidebar };
+        // Hairline divider on the sidebar's right edge.
+        sidebar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.Faint, 1f);
+            e.Graphics.DrawLine(pen, sidebar.Width - 1, 0, sidebar.Width - 1, sidebar.Height);
+        };
         Controls.Add(sidebar);
 
         var logo = new PictureBox
         {
-            Size = new Size(46, 46),
-            Location = new Point(20, 20),
+            Size = new Size(40, 40),
+            Location = new Point(22, 24),
             SizeMode = PictureBoxSizeMode.Zoom,
             Image = LoadLogo(),
             BackColor = Theme.Sidebar,
@@ -158,30 +173,27 @@ public sealed class MainForm : Form
         sidebar.Controls.Add(new Label
         {
             Text = "GadLink",
-            Font = new Font("Segoe UI", 17f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 16f, FontStyle.Bold),
             ForeColor = Theme.Text,
-            Location = new Point(74, 22),
-            AutoSize = true,
-            BackColor = Theme.Sidebar,
-        });
-        sidebar.Controls.Add(new Label
-        {
-            Text = "Satu meja, semua layar",
-            Font = new Font("Segoe UI", 8.5f),
-            ForeColor = Theme.Muted,
-            Location = new Point(76, 50),
+            Location = new Point(72, 30),
             AutoSize = true,
             BackColor = Theme.Sidebar,
         });
 
-        var content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(26, 22, 26, 22) };
+        var content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(34, 28, 34, 28) };
         Controls.Add(content);
         content.BringToFront();
 
         var pages = new Dictionary<string, Panel>();
         Panel MakePage(string key)
         {
-            var page = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Visible = false };
+            var page = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Theme.Bg,
+                Visible = false,
+                AutoScroll = true,
+            };
             content.Controls.Add(page);
             pages[key] = page;
             return page;
@@ -195,12 +207,12 @@ public sealed class MainForm : Form
         var guidePage = MakePage("panduan");
 
         var navButtons = new Dictionary<string, NavButton>();
-        void AddNav(string key, string text, int y)
+        void AddNav(string key, string text, NavIcon icon, int y)
         {
-            var button = new NavButton(text)
+            var button = new NavButton(text, icon)
             {
                 Location = new Point(14, y),
-                Width = 194,
+                Width = 182,
             };
             button.Click += (_, _) =>
             {
@@ -211,58 +223,110 @@ public sealed class MainForm : Form
             sidebar.Controls.Add(button);
         }
 
-        AddNav("komputer", "Komputer", 104);
-        AddNav("saling", "Saling Kendali", 154);
-        AddNav("hp", "HP", 204);
-        AddNav("perangkat", "Perangkat", 254);
-        AddNav("pengaturan", "Pengaturan", 304);
-        AddNav("panduan", "Panduan", 354);
+        AddNav("komputer", "Komputer", NavIcon.Computer, 104);
+        AddNav("saling", "Saling Kendali", NavIcon.Mutual, 160);
+        AddNav("hp", "HP", NavIcon.Phone, 216);
+        AddNav("perangkat", "Perangkat", NavIcon.Devices, 272);
+        AddNav("pengaturan", "Pengaturan", NavIcon.Settings, 328);
+        AddNav("panduan", "Panduan", NavIcon.Guide, 384);
         computersPage.Visible = true;
         navButtons["komputer"].Selected = true;
 
-        _sidebarStatus.Location = new Point(20, 560);
-        _sidebarStatus.Size = new Size(186, 44);
+        // Live connection state pinned to the bottom of the sidebar.
+        _sidebarDot.Text = "\u25cf";
+        _sidebarDot.Font = new Font("Segoe UI", 9f);
+        _sidebarDot.ForeColor = Theme.Muted;
+        _sidebarDot.Location = new Point(22, 646);
+        _sidebarDot.Size = new Size(18, 22);
+        _sidebarDot.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+        _sidebarDot.BackColor = Theme.Sidebar;
+        sidebar.Controls.Add(_sidebarDot);
+        _sidebarStatus.Location = new Point(42, 646);
+        _sidebarStatus.Size = new Size(162, 44);
         _sidebarStatus.ForeColor = Theme.Muted;
-        _sidebarStatus.Font = new Font("Segoe UI", 8.5f);
+        _sidebarStatus.Font = new Font("Segoe UI", 9.5f);
+        _sidebarStatus.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
         _sidebarStatus.BackColor = Theme.Sidebar;
         sidebar.Controls.Add(_sidebarStatus);
-        sidebar.Controls.Add(new Label
-        {
-            Text = "GadLink MVP 1 · lokal & terenkripsi",
-            Location = new Point(20, 616),
-            Size = new Size(190, 30),
-            ForeColor = Theme.Muted,
-            Font = new Font("Segoe UI", 8f),
-            BackColor = Theme.Sidebar,
-        });
 
         // ---------------- page: Komputer ----------------
         computersPage.Controls.Add(PageTitle("Komputer",
-            "Geser kursor ke tepi layar, mouse + keyboard menyeberang ke PC sebelah."));
+            "Satu mouse dan keyboard untuk dua device."));
 
-        var statusCard = Card(0, 78, 720, 64);
-        _status.Location = new Point(20, 12);
-        _status.Size = new Size(680, 42);
-        _status.Font = new Font("Segoe UI", 11.5f, FontStyle.Bold);
+        // Status card: connection line, who-controls-whom line, two monitors.
+        var statusCard = Card(0, 86, 720, 352);
+        _statusDot.Text = "\u25cf";
+        _statusDot.Font = new Font("Segoe UI", 11f);
+        _statusDot.ForeColor = Theme.Muted;
+        _statusDot.Location = new Point(28, 24);
+        _statusDot.Size = new Size(22, 28);
+        _statusDot.BackColor = Theme.Card;
+        statusCard.Controls.Add(_statusDot);
+        _status.Location = new Point(54, 20);
+        _status.Size = new Size(430, 32);
+        _status.Font = new Font("Segoe UI", 13.5f, FontStyle.Bold);
+        _status.ForeColor = Theme.Text;
         _status.BackColor = Theme.Card;
         statusCard.Controls.Add(_status);
+        _cursorWhere.Location = new Point(492, 26);
+        _cursorWhere.Size = new Size(200, 26);
+        _cursorWhere.Font = new Font("Segoe UI", 10f);
+        _cursorWhere.ForeColor = Theme.Muted;
+        _cursorWhere.TextAlign = ContentAlignment.TopRight;
+        _cursorWhere.BackColor = Theme.Card;
+        statusCard.Controls.Add(_cursorWhere);
+        _controlStatus.Location = new Point(54, 56);
+        _controlStatus.Size = new Size(638, 26);
+        _controlStatus.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        _controlStatus.ForeColor = Theme.Muted;
+        _controlStatus.BackColor = Theme.Card;
+        statusCard.Controls.Add(_controlStatus);
+
+        _monitorVisual.Location = new Point(28, 90);
+        _monitorVisual.Size = new Size(664, 162);
+        statusCard.Controls.Add(_monitorVisual);
+
+        statusCard.Controls.Add(CenteredLabel("PC ini", 52, 258, 230, 11f, true, Theme.Text));
+        _thisDeviceName.Location = new Point(52, 284);
+        _thisDeviceName.Size = new Size(230, 24);
+        _thisDeviceName.Font = new Font("Segoe UI", 9.5f);
+        _thisDeviceName.ForeColor = Theme.Muted;
+        _thisDeviceName.TextAlign = ContentAlignment.TopCenter;
+        _thisDeviceName.BackColor = Theme.Card;
+        statusCard.Controls.Add(_thisDeviceName);
+        _thisDeviceRole.Location = new Point(52, 308);
+        _thisDeviceRole.Size = new Size(230, 24);
+        _thisDeviceRole.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+        _thisDeviceRole.ForeColor = Theme.Accent;
+        _thisDeviceRole.TextAlign = ContentAlignment.TopCenter;
+        _thisDeviceRole.BackColor = Theme.Card;
+        statusCard.Controls.Add(_thisDeviceRole);
+
+        _peerDeviceName.Location = new Point(438, 258);
+        _peerDeviceName.Size = new Size(230, 26);
+        _peerDeviceName.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
+        _peerDeviceName.ForeColor = Theme.Text;
+        _peerDeviceName.TextAlign = ContentAlignment.TopCenter;
+        _peerDeviceName.BackColor = Theme.Card;
+        statusCard.Controls.Add(_peerDeviceName);
+        _peerDeviceInfo.Location = new Point(438, 284);
+        _peerDeviceInfo.Size = new Size(230, 44);
+        _peerDeviceInfo.Font = new Font("Segoe UI", 9.5f);
+        _peerDeviceInfo.ForeColor = Theme.Muted;
+        _peerDeviceInfo.TextAlign = ContentAlignment.TopCenter;
+        _peerDeviceInfo.BackColor = Theme.Card;
+        statusCard.Controls.Add(_peerDeviceInfo);
         computersPage.Controls.Add(statusCard);
 
-        // Device visual: this PC <-> peer PC
-        var visualCard = Card(0, 158, 720, 168);
-        visualCard.Controls.Add(DeviceBox(24, "PC INI", _thisDeviceName, _thisDeviceRole));
-        _arrowLabel.Text = "⇄";
-        _arrowLabel.Font = new Font("Segoe UI", 30f, FontStyle.Bold);
-        _arrowLabel.ForeColor = Theme.Accent;
-        _arrowLabel.Location = new Point(330, 42);
-        _arrowLabel.Size = new Size(60, 52);
-        _arrowLabel.TextAlign = ContentAlignment.MiddleCenter;
-        _arrowLabel.BackColor = Theme.Card;
-        visualCard.Controls.Add(_arrowLabel);
-        visualCard.Controls.Add(DeviceBox(414, "PC PASANGAN", _peerDeviceName, _peerDeviceInfo));
-
-        var positionLabel = SmallLabel("Posisi PC pasangan:", 24, 128);
-        visualCard.Controls.Add(positionLabel);
+        // Peer position card.
+        var positionCard = Card(0, 454, 720, 140);
+        positionCard.Controls.Add(CardTitle("Posisi pasangan", 28, 20));
+        _positionHint.Location = new Point(28, 50);
+        _positionHint.Size = new Size(664, 24);
+        _positionHint.Font = new Font("Segoe UI", 9.5f);
+        _positionHint.ForeColor = Theme.Muted;
+        _positionHint.BackColor = Theme.Card;
+        positionCard.Controls.Add(_positionHint);
         var positions = new[]
         {
             (EdgePosition.Left, "Kiri"), (EdgePosition.Right, "Kanan"),
@@ -271,157 +335,153 @@ public sealed class MainForm : Form
         for (var i = 0; i < positions.Length; i++)
         {
             var (position, label) = positions[i];
-            var button = SegmentButton(label, 190 + i * 96, 120, 88);
+            var button = SegmentButton(label, 28 + i * 164, 82, 150);
             button.Click += (_, _) => SetPeerPosition(position);
             _positionButtons[position] = button;
-            visualCard.Controls.Add(button);
+            positionCard.Controls.Add(button);
         }
-        computersPage.Controls.Add(visualCard);
+        computersPage.Controls.Add(positionCard);
 
         // Connect card (left) + allow-control card (right)
-        var connectCard = Card(0, 342, 352, 238);
-        connectCard.Controls.Add(CardTitle("Sambungkan ke PC lain", 20, 14));
-        connectCard.Controls.Add(SmallLabel("IP PC tujuan", 20, 52));
-        StyleInput(_peerIp, 20, 74, 312);
+        var connectCard = Card(0, 610, 352, 238);
+        connectCard.Controls.Add(CardTitle("Sambungkan ke PC lain", 24, 18));
+        connectCard.Controls.Add(SmallLabel("IP PC tujuan", 24, 56));
+        StyleInput(_peerIp, 24, 78, 304);
         connectCard.Controls.Add(_peerIp);
-        connectCard.Controls.Add(SmallLabel("Kode pairing (kosongkan kalau sudah dipercaya)", 20, 112));
-        StyleInput(_peerCode, 20, 134, 312);
+        connectCard.Controls.Add(SmallLabel("Kode pairing (kosongkan kalau sudah dipercaya)", 24, 116));
+        StyleInput(_peerCode, 24, 138, 304);
         connectCard.Controls.Add(_peerCode);
-        StylePrimary(_connectButton, "Sambungkan", 20, 180, 150);
+        StylePrimary(_connectButton, "Sambungkan", 24, 184, 146);
         connectCard.Controls.Add(_connectButton);
-        StyleGhost(_disconnectButton, "Putus sambungan", 182, 180, 150);
+        StyleGhost(_disconnectButton, "Putus sambungan", 182, 184, 146);
         connectCard.Controls.Add(_disconnectButton);
         computersPage.Controls.Add(connectCard);
 
-        var allowCard = Card(368, 342, 352, 238);
-        allowCard.Controls.Add(CardTitle("PC ini dikendalikan", 20, 14));
+        var allowCard = Card(368, 610, 352, 238);
+        allowCard.Controls.Add(CardTitle("PC ini dikendalikan", 24, 18));
         _allowControl.Text = "Izinkan PC lain mengendalikan PC ini";
-        _allowControl.Location = new Point(20, 54);
-        _allowControl.Size = new Size(320, 28);
+        _allowControl.Location = new Point(24, 56);
+        _allowControl.Size = new Size(312, 28);
         _allowControl.BackColor = Theme.Card;
         allowCard.Controls.Add(_allowControl);
-        allowCard.Controls.Add(SmallLabel("Kode pairing untuk PC pengendali", 20, 96));
+        allowCard.Controls.Add(SmallLabel("Kode pairing untuk PC pengendali", 24, 98));
         _pairingCode.Font = new Font("Consolas", 30f, FontStyle.Bold);
         _pairingCode.ForeColor = Theme.Accent;
-        _pairingCode.Location = new Point(18, 118);
-        _pairingCode.Size = new Size(200, 48);
+        _pairingCode.Location = new Point(22, 120);
+        _pairingCode.Size = new Size(190, 48);
         _pairingCode.BackColor = Theme.Card;
         allowCard.Controls.Add(_pairingCode);
-        var newCode = new Button();
-        StyleGhost(newCode, "Kode baru", 226, 128, 106);
+        var newCode = new RoundedButton();
+        StyleGhost(newCode, "Kode baru", 222, 130, 106);
         newCode.Click += (_, _) => _link.RegeneratePairingCode();
         allowCard.Controls.Add(newCode);
         allowCard.Controls.Add(Hint(
             "Kode hanya untuk pairing pertama. Sesudah dipercaya, sambungan berikutnya otomatis tanpa kode.",
-            20, 178, 312));
+            24, 182, 304));
         computersPage.Controls.Add(allowCard);
 
 
         // ---------------- page: Saling Kendali ----------------
         mutualPage.Controls.Add(PageTitle("Saling Kendali",
-            "Fitur khusus kendali dua arah: PC dan laptop bisa bergantian mengendalikan."));
-        var mutualCard = Card(0, 78, 720, 300);
-        mutualCard.Controls.Add(CardTitle("Saling mengendalikan dua arah", 20, 14));
-        _mutualControl.Text = "Aktifkan saling kendali";
-        _mutualControl.Location = new Point(20, 52);
-        _mutualControl.Size = new Size(420, 28);
+            "Dua device bisa saling mengendalikan."));
+
+        var mutualToggleCard = Card(0, 86, 720, 186);
+        mutualToggleCard.Controls.Add(CardTitle("Aktifkan saling kendali", 28, 24));
+        mutualToggleCard.Controls.Add(Hint(
+            "Harus menyala di kedua device.", 28, 54, 520));
+        _mutualControl.Text = "";
+        _mutualControl.Location = new Point(636, 24);
+        _mutualControl.Size = new Size(56, 28);
         _mutualControl.BackColor = Theme.Card;
-        mutualCard.Controls.Add(_mutualControl);
-        mutualCard.Controls.Add(Hint(
-            "Syaratnya toggle ini harus NYALA DI KEDUA DEVICE. Nyala di dua-duanya: kursor boleh menyeberang dua arah lewat tepi layar. " +
+        mutualToggleCard.Controls.Add(_mutualControl);
+        _mutualThisState.Location = new Point(28, 92);
+        _mutualThisState.Size = new Size(320, 26);
+        _mutualThisState.Font = new Font("Segoe UI", 10f);
+        _mutualThisState.ForeColor = Theme.Muted;
+        _mutualThisState.BackColor = Theme.Card;
+        mutualToggleCard.Controls.Add(_mutualThisState);
+        _mutualPeerState.Location = new Point(368, 92);
+        _mutualPeerState.Size = new Size(324, 26);
+        _mutualPeerState.Font = new Font("Segoe UI", 10f);
+        _mutualPeerState.ForeColor = Theme.Muted;
+        _mutualPeerState.BackColor = Theme.Card;
+        mutualToggleCard.Controls.Add(_mutualPeerState);
+        mutualToggleCard.Controls.Add(Hint(
+            "Nyala di dua-duanya: kursor boleh menyeberang dua arah lewat tepi layar. " +
             "Mati: tidak ada yang menyeberang, kendali yang sedang jalan dilepaskan.",
-            20, 86, 680));
-        _mutualStatus.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
-        _mutualStatus.ForeColor = Theme.Accent;
-        _mutualStatus.Location = new Point(20, 138);
-        _mutualStatus.Size = new Size(680, 34);
+            28, 126, 664));
+        mutualPage.Controls.Add(mutualToggleCard);
+
+        var mutualCard = Card(0, 288, 720, 300);
+        _mutualStatus.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
+        _mutualStatus.ForeColor = Theme.Text;
+        _mutualStatus.Location = new Point(28, 48);
+        _mutualStatus.Size = new Size(664, 40);
+        _mutualStatus.TextAlign = ContentAlignment.TopCenter;
         _mutualStatus.BackColor = Theme.Card;
         mutualCard.Controls.Add(_mutualStatus);
-        StylePrimary(_takeoverButton, "Ambil alih PC sebelah", 20, 192, 220);
+        _mutualDetail.Font = new Font("Segoe UI", 10.5f);
+        _mutualDetail.ForeColor = Theme.Muted;
+        _mutualDetail.Location = new Point(58, 96);
+        _mutualDetail.Size = new Size(604, 52);
+        _mutualDetail.TextAlign = ContentAlignment.TopCenter;
+        _mutualDetail.BackColor = Theme.Card;
+        mutualCard.Controls.Add(_mutualDetail);
+        StylePrimary(_takeoverButton, "Ambil alih pasangan", 150, 164, 240);
+        _takeoverButton.Height = 50;
         _takeoverButton.Click += (_, _) => TakeOver();
         mutualCard.Controls.Add(_takeoverButton);
-        StyleGhost(_releaseButton, "Lepaskan kendali", 256, 192, 200);
+        StyleGhost(_releaseButton, "Lepaskan kendali", 406, 164, 220);
+        _releaseButton.Height = 50;
         _releaseButton.Click += (_, _) => ReleaseControl();
         mutualCard.Controls.Add(_releaseButton);
         mutualCard.Controls.Add(Hint(
-            "Ambil alih: kursor langsung pindah mengendalikan PC sebelah tanpa geser ke tepi. " +
-            "Kalau PC sebelah sedang mengendalikan PC ini, dia diminta lepaskan dulu, lalu giliranmu. " +
-            "Lepaskan: kursor pulang, atau minta PC sebelah berhenti mengendalikan PC ini.",
-            20, 240, 680));
+            "Ambil alih: kursor langsung pindah mengendalikan pasangan tanpa geser ke tepi. " +
+            "Kalau pasangan sedang mengendalikan PC ini, dia diminta lepaskan dulu, lalu giliranmu. " +
+            "Lepaskan: kursor pulang, atau minta pasangan berhenti mengendalikan PC ini.",
+            58, 232, 604));
         mutualPage.Controls.Add(mutualCard);
 
         // ---------------- page: HP ----------------
         phonePage.Controls.Add(PageTitle("HP",
-            "PC mengendalikan HP lewat mirror, HP mengendalikan PC lewat touchpad. Tanpa aplikasi pendamping."));
-        var mirrorCard = Card(0, 78, 720, 250);
-        mirrorCard.Controls.Add(CardTitle("PC mengendalikan HP (mirror)", 20, 14));
-        mirrorCard.Controls.Add(Hint(
-            "Sambungkan HP lewat USB, atau nyalakan Wireless debugging di HP " +
-            "(Pengaturan > Opsi pengembang), lalu pairing pakai IP:port + kode 6 digit dari HP.",
-            20, 44, 680));
-        var mirrorButton = new Button();
-        StylePrimary(mirrorButton, "Mulai mirror HP", 20, 92, 180);
-        mirrorButton.Click += async (_, _) => await _phone.StartMirrorAsync();
-        mirrorCard.Controls.Add(mirrorButton);
-        var stopMirrorButton = new Button();
-        StyleGhost(stopMirrorButton, "Berhenti", 212, 92, 120);
-        stopMirrorButton.Click += (_, _) => _phone.StopMirror();
-        mirrorCard.Controls.Add(stopMirrorButton);
-        mirrorCard.Controls.Add(SmallLabel("IP:port pairing dari HP", 20, 148));
-        StyleInput(_phonePairAddress, 20, 172, 200);
-        _phonePairAddress.PlaceholderText = "192.168.1.5:37123";
-        mirrorCard.Controls.Add(_phonePairAddress);
-        mirrorCard.Controls.Add(SmallLabel("Kode pairing", 236, 148));
-        StyleInput(_phonePairCode, 236, 172, 120);
-        _phonePairCode.PlaceholderText = "123456";
-        mirrorCard.Controls.Add(_phonePairCode);
-        var pairButton = new Button();
-        StylePrimary(pairButton, "Pairing HP", 372, 172, 140);
-        pairButton.Click += async (_, _) =>
-        {
-            var result = await _phone.PairPhoneAsync(
-                _phonePairAddress.Text.Trim(), _phonePairCode.Text.Trim());
-            Log("Pairing HP: " + result);
-        };
-        mirrorCard.Controls.Add(pairButton);
-        phonePage.Controls.Add(mirrorCard);
+            "HP jadi touchpad, PC bisa mengendalikan HP."));
 
-        var touchCard = Card(0, 344, 720, 264);
-        touchCard.Controls.Add(CardTitle("HP mengendalikan PC (touchpad)", 20, 14));
+        // HP controls this PC (touchpad) -- first, like the preview.
+        var touchCard = Card(0, 86, 720, 262);
+        touchCard.Controls.Add(CardTitle("HP mengendalikan PC", 28, 22));
+        _touchpadState.Location = new Point(28, 54);
+        _touchpadState.Size = new Size(420, 26);
+        _touchpadState.Font = new Font("Segoe UI", 10f);
+        _touchpadState.ForeColor = Theme.Muted;
+        _touchpadState.BackColor = Theme.Card;
+        touchCard.Controls.Add(_touchpadState);
         touchCard.Controls.Add(Hint(
-            "Nyalakan, lalu buka alamatnya di browser HP (WiFi yang sama). " +
-            "Geser jari untuk gerakkan kursor, ketuk untuk klik, ketik untuk mengetik di PC.",
-            20, 44, 680));
-        StylePrimary(_touchButton, "Nyalakan touchpad", 20, 92, 200);
-        _touchButton.Click += (_, _) =>
+            "Buka alamat ini di browser HP (WiFi yang sama). Geser jari untuk gerakkan kursor, " +
+            "ketuk untuk klik, ketik untuk mengetik di PC.",
+            28, 82, 664));
+        var monoBox = new RoundedPanel
         {
-            if (_phone.TouchpadRunning)
-            {
-                _phone.StopTouchpad();
-                _touchButton.Text = "Nyalakan touchpad";
-                _touchpadUrl.Text = "";
-            }
-            else
-            {
-                _phone.StartTouchpad();
-                _touchButton.Text = "Matikan touchpad";
-                _touchpadUrl.Text = _phone.TouchpadUrl();
-            }
+            Location = new Point(28, 122),
+            Size = new Size(440, 52),
+            FillColor = Theme.Bg,
+            BorderColor = Theme.Faint,
+            Radius = 12,
         };
-        touchCard.Controls.Add(_touchButton);
-        _touchpadUrl.Font = new Font("Consolas", 12f, FontStyle.Bold);
-        _touchpadUrl.ForeColor = Theme.Accent;
-        _touchpadUrl.Location = new Point(20, 148);
-        _touchpadUrl.Size = new Size(680, 28);
-        _touchpadUrl.BackColor = Theme.Card;
-        touchCard.Controls.Add(_touchpadUrl);
-        var shareFileButton = new Button();
-        StylePrimary(shareFileButton, "Pilih file untuk dikirim ke HP", 20, 186, 280);
+        _touchpadUrl.Font = new Font("Consolas", 11f, FontStyle.Bold);
+        _touchpadUrl.ForeColor = Theme.Text;
+        _touchpadUrl.Location = new Point(16, 14);
+        _touchpadUrl.Size = new Size(412, 26);
+        _touchpadUrl.BackColor = Theme.Bg;
+        monoBox.Controls.Add(_touchpadUrl);
+        touchCard.Controls.Add(monoBox);
+        var shareFileButton = new RoundedButton();
+        StylePrimary(shareFileButton, "Pilih file ke HP", 484, 122, 208);
+        shareFileButton.Height = 52;
         var sharedFileLabel = new Label
         {
             Text = "Belum ada file dipilih. Di APK HP tekan Unduh file dari PC.",
-            Location = new Point(316, 196),
-            Size = new Size(420, 28),
+            Location = new Point(244, 200),
+            Size = new Size(448, 28),
             ForeColor = Theme.Muted,
             BackColor = Theme.Card,
         };
@@ -434,18 +494,67 @@ public sealed class MainForm : Form
             Log("File siap dikirim ke HP: " + Path.GetFileName(dialog.FileName));
         };
         touchCard.Controls.Add(shareFileButton);
+        StyleGhost(_touchButton, "Nyalakan touchpad", 28, 192, 200);
+        _touchButton.Click += (_, _) =>
+        {
+            if (_phone.TouchpadRunning) _phone.StopTouchpad();
+            else _phone.StartTouchpad();
+            RefreshTouchpadUi();
+        };
+        touchCard.Controls.Add(_touchButton);
         touchCard.Controls.Add(sharedFileLabel);
         phonePage.Controls.Add(touchCard);
+
+        // This PC controls the phone (mirror).
+        var mirrorCard = Card(0, 364, 720, 300);
+        mirrorCard.Controls.Add(CardTitle("PC mengendalikan HP", 28, 22));
+        mirrorCard.Controls.Add(Hint(
+            "Mirror layar HP, kendalikan dengan mouse dan keyboard. Sambungkan HP lewat USB, " +
+            "atau nyalakan Wireless debugging di HP (Pengaturan > Opsi pengembang), " +
+            "lalu pairing pakai IP:port + kode 6 digit dari HP.",
+            28, 54, 664));
+        var mirrorButton = new RoundedButton();
+        StylePrimary(mirrorButton, "Mulai mirror", 28, 116, 200);
+        mirrorButton.Height = 50;
+        mirrorButton.Click += async (_, _) => await _phone.StartMirrorAsync();
+        mirrorCard.Controls.Add(mirrorButton);
+        var pairButton = new RoundedButton();
+        StyleGhost(pairButton, "Pairing HP", 244, 116, 180);
+        pairButton.Height = 50;
+        pairButton.Click += async (_, _) =>
+        {
+            var result = await _phone.PairPhoneAsync(
+                _phonePairAddress.Text.Trim(), _phonePairCode.Text.Trim());
+            Log("Pairing HP: " + result);
+        };
+        mirrorCard.Controls.Add(pairButton);
+        var stopMirrorButton = new RoundedButton();
+        StyleGhost(stopMirrorButton, "Berhenti", 440, 116, 140);
+        stopMirrorButton.Height = 50;
+        stopMirrorButton.Click += (_, _) => _phone.StopMirror();
+        mirrorCard.Controls.Add(stopMirrorButton);
+        mirrorCard.Controls.Add(SmallLabel("IP:port pairing dari HP", 28, 190));
+        StyleInput(_phonePairAddress, 28, 214, 240);
+        _phonePairAddress.PlaceholderText = "192.168.1.5:37123";
+        mirrorCard.Controls.Add(_phonePairAddress);
+        mirrorCard.Controls.Add(SmallLabel("Kode pairing", 284, 190));
+        StyleInput(_phonePairCode, 284, 214, 140);
+        _phonePairCode.PlaceholderText = "123456";
+        mirrorCard.Controls.Add(_phonePairCode);
+        mirrorCard.Controls.Add(Hint(
+            "Isi IP:port + kode dari HP, klik Pairing HP, lalu Mulai mirror.",
+            28, 256, 664));
+        phonePage.Controls.Add(mirrorCard);
 
         // ---------------- page: Perangkat ----------------
         devicesPage.Controls.Add(PageTitle("Perangkat",
             "Cari GadLink di jaringan lokal, dan kelola perangkat yang sudah dipercaya."));
-        var discoverCard = Card(0, 78, 720, 220);
-        discoverCard.Controls.Add(CardTitle("Ditemukan di jaringan", 20, 14));
-        StyleList(_discovered, 20, 52, 500, 110);
+        var discoverCard = Card(0, 86, 720, 220);
+        discoverCard.Controls.Add(CardTitle("Ditemukan di jaringan", 28, 20));
+        StyleList(_discovered, 28, 58, 492, 104);
         discoverCard.Controls.Add(_discovered);
-        var discoverButton = new Button();
-        StylePrimary(discoverButton, "Cari di jaringan", 536, 52, 164);
+        var discoverButton = new RoundedButton();
+        StylePrimary(discoverButton, "Cari di jaringan", 536, 58, 156);
         discoverButton.Click += (_, _) =>
         {
             _discovered.Items.Clear();
@@ -456,7 +565,7 @@ public sealed class MainForm : Form
         discoverCard.Controls.Add(Hint(
             "Klik dua kali hasil pencarian untuk mengisi IP di halaman Komputer. " +
             "Pencarian hanya menjangkau LAN yang sama; Tailscale pakai IP manual.",
-            20, 172, 680));
+            28, 176, 664));
         devicesPage.Controls.Add(discoverCard);
         _discovered.DoubleClick += (_, _) =>
         {
@@ -464,50 +573,50 @@ public sealed class MainForm : Form
                 _peerIp.Text = item.Split('—').Last().Trim();
         };
 
-        var trustedCard = Card(0, 314, 720, 220);
-        trustedCard.Controls.Add(CardTitle("Perangkat terpercaya", 20, 14));
-        StyleList(_trusted, 20, 52, 500, 110);
+        var trustedCard = Card(0, 322, 720, 220);
+        trustedCard.Controls.Add(CardTitle("Perangkat terpercaya", 28, 20));
+        StyleList(_trusted, 28, 58, 492, 104);
         trustedCard.Controls.Add(_trusted);
-        var removeTrusted = new Button();
-        StyleGhost(removeTrusted, "Hapus kepercayaan", 536, 52, 164);
+        var removeTrusted = new RoundedButton();
+        StyleGhost(removeTrusted, "Hapus kepercayaan", 536, 58, 156);
         removeTrusted.Click += (_, _) => RemoveSelectedTrusted();
         trustedCard.Controls.Add(removeTrusted);
         trustedCard.Controls.Add(Hint(
             "Perangkat terpercaya tersambung ulang otomatis tanpa kode. " +
             "Menghapus kepercayaan berarti pairing ulang pakai kode 6 digit.",
-            20, 172, 680));
+            28, 176, 664));
         devicesPage.Controls.Add(trustedCard);
 
         // ---------------- page: Pengaturan ----------------
         settingsPage.Controls.Add(PageTitle("Pengaturan",
             "Nama perangkat, sambungan otomatis, dan catatan aktivitas."));
-        var settingsCard = Card(0, 78, 720, 190);
-        settingsCard.Controls.Add(SmallLabel("Nama perangkat ini", 20, 16));
-        StyleInput(_deviceName, 20, 38, 340);
+        var settingsCard = Card(0, 86, 720, 196);
+        settingsCard.Controls.Add(SmallLabel("Nama perangkat ini", 28, 20));
+        StyleInput(_deviceName, 28, 44, 340);
         settingsCard.Controls.Add(_deviceName);
         _autoConnect.Text = "Sambung otomatis ke perangkat terpercaya";
-        _autoConnect.Location = new Point(20, 92);
-        _autoConnect.Size = new Size(420, 28);
+        _autoConnect.Location = new Point(28, 98);
+        _autoConnect.Size = new Size(430, 28);
         _autoConnect.BackColor = Theme.Card;
         settingsCard.Controls.Add(_autoConnect);
         _startWithWindows.Text = "Jalankan GadLink saat Windows menyala";
-        _startWithWindows.Location = new Point(20, 130);
-        _startWithWindows.Size = new Size(420, 28);
+        _startWithWindows.Location = new Point(28, 138);
+        _startWithWindows.Size = new Size(430, 28);
         _startWithWindows.BackColor = Theme.Card;
         settingsCard.Controls.Add(_startWithWindows);
         settingsCard.Controls.Add(Hint(
             "Hotkey kursor kembali: Ctrl+Alt+Esc atau Scroll Lock. " +
             "Tombol X menyembunyikan GadLink ke system tray; keluar lewat klik kanan ikon tray.",
-            400, 92, 300));
+            472, 98, 220));
         settingsPage.Controls.Add(settingsCard);
 
-        var logCard = Card(0, 284, 720, 296);
-        logCard.Controls.Add(CardTitle("Catatan aktivitas", 20, 14));
+        var logCard = Card(0, 298, 720, 296);
+        logCard.Controls.Add(CardTitle("Catatan aktivitas", 28, 20));
         _log.Multiline = true;
         _log.ReadOnly = true;
         _log.ScrollBars = ScrollBars.Vertical;
-        _log.Location = new Point(20, 52);
-        _log.Size = new Size(680, 224);
+        _log.Location = new Point(28, 56);
+        _log.Size = new Size(664, 220);
         _log.Font = new Font("Consolas", 8.5f);
         _log.BackColor = Theme.InputBg;
         _log.ForeColor = Theme.Muted;
@@ -519,14 +628,14 @@ public sealed class MainForm : Form
         // ---------------- page: Panduan ----------------
         guidePage.Controls.Add(PageTitle("Panduan",
             "Cara menghubungkan PC, laptop, dan HP. Baca dari atas, ikuti urutannya."));
-        var guideCard = Card(0, 78, 720, 502);
+        var guideCard = Card(0, 86, 720, 502);
         var guideText = new TextBox
         {
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
-            Location = new Point(20, 16),
-            Size = new Size(680, 470),
+            Location = new Point(28, 20),
+            Size = new Size(664, 462),
             Font = new Font("Segoe UI", 10f),
             BackColor = Theme.InputBg,
             ForeColor = Theme.Text,
@@ -574,11 +683,11 @@ public sealed class MainForm : Form
 
     private Panel PageTitle(string title, string subtitle)
     {
-        var panel = new Panel { Location = new Point(0, 0), Size = new Size(720, 66), BackColor = Theme.Bg };
+        var panel = new Panel { Location = new Point(0, 0), Size = new Size(720, 74), BackColor = Theme.Bg };
         panel.Controls.Add(new Label
         {
             Text = title,
-            Font = new Font("Segoe UI", 23f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 26f, FontStyle.Bold),
             ForeColor = Theme.Text,
             Location = new Point(0, 0),
             AutoSize = true,
@@ -587,10 +696,10 @@ public sealed class MainForm : Form
         panel.Controls.Add(new Label
         {
             Text = subtitle,
-            Font = new Font("Segoe UI", 9.5f),
+            Font = new Font("Segoe UI", 10.5f),
             ForeColor = Theme.Muted,
-            Location = new Point(2, 40),
-            Size = new Size(716, 24),
+            Location = new Point(2, 48),
+            Size = new Size(716, 26),
             BackColor = Theme.Bg,
         });
         return panel;
@@ -600,12 +709,15 @@ public sealed class MainForm : Form
     {
         Location = new Point(x, y),
         Size = new Size(width, height),
+        Radius = 18,
+        FillColor = Theme.Card,
+        BorderColor = Theme.Faint,
     };
 
     private static Label CardTitle(string text, int x, int y) => new()
     {
         Text = text,
-        Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+        Font = new Font("Segoe UI", 13f, FontStyle.Bold),
         ForeColor = Theme.Text,
         Location = new Point(x, y),
         AutoSize = true,
@@ -615,7 +727,7 @@ public sealed class MainForm : Form
     private static Label SmallLabel(string text, int x, int y) => new()
     {
         Text = text,
-        Font = new Font("Segoe UI", 9f),
+        Font = new Font("Segoe UI", 9.5f),
         ForeColor = Theme.Muted,
         Location = new Point(x, y),
         AutoSize = true,
@@ -625,61 +737,29 @@ public sealed class MainForm : Form
     private static Label Hint(string text, int x, int y, int width) => new()
     {
         Text = text,
-        Font = new Font("Segoe UI", 8.5f),
+        Font = new Font("Segoe UI", 9f),
         ForeColor = Theme.Muted,
         Location = new Point(x, y),
         Size = new Size(width, 52),
         BackColor = Theme.Card,
     };
 
-    private Panel DeviceBox(int x, string caption, Label nameLabel, Label infoLabel)
+    private static Label CenteredLabel(string text, int x, int y, int width,
+        float size, bool bold, Color color) => new()
     {
-        var box = new RoundedPanel
-        {
-            Location = new Point(x, 18),
-            Size = new Size(282, 94),
-            FillColor = Theme.InputBg,
-            BorderColor = Theme.CardBorder,
-            Radius = 12,
-        };
-        box.Controls.Add(new Label
-        {
-            Text = "▣",
-            Font = new Font("Segoe UI", 34f),
-            ForeColor = Theme.Accent,
-            Location = new Point(16, 18),
-            Size = new Size(56, 56),
-            TextAlign = ContentAlignment.MiddleCenter,
-            BackColor = Theme.InputBg,
-        });
-        box.Controls.Add(new Label
-        {
-            Text = caption,
-            Font = new Font("Segoe UI", 8f, FontStyle.Bold),
-            ForeColor = Theme.Muted,
-            Location = new Point(80, 16),
-            AutoSize = true,
-            BackColor = Theme.InputBg,
-        });
-        nameLabel.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
-        nameLabel.ForeColor = Theme.Text;
-        nameLabel.Location = new Point(80, 36);
-        nameLabel.Size = new Size(192, 26);
-        nameLabel.BackColor = Theme.InputBg;
-        box.Controls.Add(nameLabel);
-        infoLabel.Font = new Font("Segoe UI", 9f);
-        infoLabel.ForeColor = Theme.Muted;
-        infoLabel.Location = new Point(80, 64);
-        infoLabel.Size = new Size(192, 22);
-        infoLabel.BackColor = Theme.InputBg;
-        box.Controls.Add(infoLabel);
-        return box;
-    }
+        Text = text,
+        Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
+        ForeColor = color,
+        Location = new Point(x, y),
+        Size = new Size(width, 26),
+        TextAlign = ContentAlignment.TopCenter,
+        BackColor = Theme.Card,
+    };
 
     private static void StyleInput(TextBox input, int x, int y, int width)
     {
         input.Location = new Point(x, y);
-        input.Size = new Size(width, 30);
+        input.Size = new Size(width, 34);
         input.Font = new Font("Segoe UI", 10.5f);
         input.BackColor = Theme.InputBg;
         input.ForeColor = Theme.Text;
@@ -700,13 +780,15 @@ public sealed class MainForm : Form
     {
         button.Text = text;
         button.Location = new Point(x, y);
-        button.Size = new Size(width, 38);
-        button.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
-        button.BackColor = Theme.AccentDark;
+        button.Size = new Size(width, 42);
+        button.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        button.BackColor = Theme.Accent;
         button.ForeColor = Color.White;
         button.FlatStyle = FlatStyle.Flat;
-        button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = Theme.Accent;
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = Theme.Accent;
+        button.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
+        button.FlatAppearance.MouseDownBackColor = Theme.AccentHover;
         button.Cursor = Cursors.Hand;
     }
 
@@ -714,21 +796,25 @@ public sealed class MainForm : Form
     {
         button.Text = text;
         button.Location = new Point(x, y);
-        button.Size = new Size(width, 38);
-        button.Font = new Font("Segoe UI", 10f);
-        button.BackColor = Theme.InputBg;
+        button.Size = new Size(width, 42);
+        button.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        button.BackColor = Color.White;
         button.ForeColor = Theme.Text;
         button.FlatStyle = FlatStyle.Flat;
-        button.FlatAppearance.BorderColor = Theme.CardBorder;
-        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(23, 42, 66);
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = Theme.Faint;
+        button.FlatAppearance.MouseOverBackColor = Theme.Bg;
+        button.FlatAppearance.MouseDownBackColor = Theme.AccentSoft;
         button.Cursor = Cursors.Hand;
     }
 
     private Button SegmentButton(string text, int x, int y, int width)
     {
-        var button = new Button();
+        var button = new RoundedButton { Radius = 12 };
         StyleGhost(button, text, x, y, width);
-        button.Height = 34;
+        button.Height = 42;
+        button.BackColor = Theme.Bg;
+        button.ForeColor = Theme.Muted;
         return button;
     }
 
@@ -746,10 +832,26 @@ public sealed class MainForm : Form
         foreach (var (position, button) in _positionButtons)
         {
             var selected = Settings.PeerPosition == position;
-            button.BackColor = selected ? Theme.AccentDark : Theme.InputBg;
-            button.ForeColor = selected ? Color.White : Theme.Text;
-            button.Font = new Font("Segoe UI", 10f, selected ? FontStyle.Bold : FontStyle.Regular);
+            button.BackColor = selected ? Theme.Accent : Theme.Bg;
+            button.ForeColor = selected ? Color.White : Theme.Muted;
+            button.FlatAppearance.BorderColor = selected ? Theme.Accent : Theme.Faint;
+            button.FlatAppearance.MouseOverBackColor = selected ? Theme.AccentHover : Theme.AccentSoft;
+            button.FlatAppearance.MouseDownBackColor = selected ? Theme.AccentHover : Theme.AccentSoft;
+            button.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            button.Invalidate();
         }
+    }
+
+    /// <summary>Reflect the real touchpad server state on the HP page.</summary>
+    private void RefreshTouchpadUi()
+    {
+        var running = _phone.TouchpadRunning;
+        _touchButton.Text = running ? "Matikan touchpad" : "Nyalakan touchpad";
+        _touchpadUrl.Text = running ? _phone.TouchpadUrl() : "";
+        _touchpadState.Text = running
+            ? "\u25cf Touchpad menyala \u2014 HP bisa mengendalikan PC ini"
+            : "\u25cb Touchpad mati";
+        _touchpadState.ForeColor = running ? Theme.Accent : Theme.Muted;
     }
 
 
@@ -816,6 +918,7 @@ public sealed class MainForm : Form
         {
             Settings.DeviceName = _deviceName.Text.Trim();
             _store.Save();
+            UpdateStatus();
         };
         _allowControl.CheckedChanged += (_, _) =>
         {
@@ -826,6 +929,7 @@ public sealed class MainForm : Form
             Log(_allowControl.Checked
                 ? "PC ini siap dikendalikan. Berikan kode pairing ke PC pengendali."
                 : "Izin kendali dimatikan.");
+            UpdateStatus();
         };
         _autoConnect.CheckedChanged += (_, _) =>
         {
@@ -912,13 +1016,12 @@ public sealed class MainForm : Form
         try
         {
             _phone.StartTouchpad();
-            _touchButton.Text = "Matikan touchpad";
-            _touchpadUrl.Text = _phone.TouchpadUrl();
         }
         catch (Exception ex)
         {
             Log("Touchpad HP gagal nyala: " + ex.Message);
         }
+        RefreshTouchpadUi();
         _startWithWindows.Checked = IsStartWithWindows();
         _pairingCode.Text = _link.CurrentPairingCode;
     }
@@ -997,60 +1100,128 @@ public sealed class MainForm : Form
         UpdateStatus();
     }
 
+    /// <summary>
+    /// Single source of truth for every live status surface (Komputer card,
+    /// Saling Kendali headline, sidebar, tray, monitor visual). Derived
+    /// purely from real state: _link.IsConnected / PeerName /
+    /// PeerMutualControl, _edge.IsRemote (this PC controls the peer),
+    /// _peerControllingMe (peer controls this PC) and the local mutual
+    /// toggle. Called on every link event, peer remote/mutual change,
+    /// Enter/ExitRemoteMode, toggle change, and once a second via the
+    /// PeerLink heartbeat StateChanged, so it can never go stale.
+    /// </summary>
     private void UpdateStatus()
     {
+        if (IsDisposed) return;
         if (_edge is not null)
         {
             _edge.RemoteWidth = _link.RemoteScreenWidth;
             _edge.RemoteHeight = _link.RemoteScreenHeight;
         }
+
+        var connected = _link.IsConnected;
+        var peer = string.IsNullOrWhiteSpace(_link.PeerName) ? "pasangan" : _link.PeerName;
+        var iControl = connected && _edge?.IsRemote == true;
+        var peerControls = connected && _peerControllingMe && !iControl;
+        var mutualBothOn = Settings.MutualControl && _link.PeerMutualControl;
+
         _thisDeviceName.Text = string.IsNullOrWhiteSpace(Settings.DeviceName)
             ? Environment.MachineName
             : Settings.DeviceName;
-        if (_link.IsConnected)
+
+        // ---- Komputer page ----
+        _status.Text = connected ? $"Tersambung ke {peer}" : "Belum tersambung";
+        _statusDot.ForeColor = connected ? Theme.Green : Theme.Muted;
+        _cursorWhere.Text = iControl ? $"Kursor di {peer}" : "Kursor di PC ini";
+        _controlStatus.Text = iControl
+            ? $"PC ini mengendalikan {peer} \u2014 kursor di {peer}, Ctrl+Alt+Esc untuk kembali"
+            : peerControls
+                ? $"{peer} mengendalikan PC ini \u2014 mouse/keyboard PC ini ditahan, Ctrl+Alt+Esc untuk mengambil alih"
+                : !connected
+                    ? "Tidak ada yang mengendalikan \u2014 kursor di PC ini"
+                    : !Settings.MutualControl
+                        ? "Tidak ada yang mengendalikan \u2014 saling kendali mati di PC ini, kursor di PC ini"
+                        : !_link.PeerMutualControl
+                            ? $"Tidak ada yang mengendalikan \u2014 saling kendali mati di {peer}, kursor di PC ini"
+                            : "Tidak ada yang mengendalikan \u2014 kursor di PC ini";
+        _controlStatus.ForeColor = iControl || peerControls ? Theme.Accent : Theme.Muted;
+        _thisDeviceRole.Text = iControl
+            ? "mengendalikan pasangan"
+            : peerControls
+                ? "dikendalikan pasangan"
+                : !connected && Settings.AllowControl
+                    ? "siap dikendalikan"
+                    : "kursor di sini";
+        _thisDeviceRole.ForeColor = iControl || peerControls ? Theme.Accent : Theme.Muted;
+        if (connected)
         {
-            _status.Text = _edge?.IsRemote == true
-                ? $"● Mengendalikan {_link.PeerName} — Ctrl+Alt+Esc untuk kembali"
-                : _peerControllingMe
-                    ? $"● {_link.PeerName} sedang mengendalikan PC ini"
-                    : $"● Terhubung ke {_link.PeerName} — saling mengendalikan, geser kursor ke tepi {PositionText()} untuk menyeberang";
-            _status.ForeColor = Theme.Accent;
-            _thisDeviceRole.Text = "Saling mengendalikan";
-            _peerDeviceName.Text = _link.PeerName;
-            _peerDeviceInfo.Text = $"Di {PositionText()} PC ini";
-            _arrowLabel.ForeColor = Theme.Accent;
-            _sidebarStatus.Text = $"● Terhubung ke\n{_link.PeerName}";
+            _peerDeviceName.Text = peer;
+            _peerDeviceInfo.Text = $"di {PositionText()}"
+                + (iControl ? "\ndikendalikan PC ini"
+                    : peerControls ? "\nmengendalikan PC ini" : "");
         }
         else
         {
-            _status.Text = "○ Belum terhubung";
-            _status.ForeColor = Theme.Muted;
-            _thisDeviceRole.Text = Settings.AllowControl ? "Siap dikendalikan" : "Pengendali";
             var trusted = Settings.TrustedPeers.FirstOrDefault();
-            _peerDeviceName.Text = trusted?.Name ?? "Belum ada pasangan";
+            _peerDeviceName.Text = trusted?.Name ?? "Pasangan";
             _peerDeviceInfo.Text = trusted is null
-                ? "Pairing dulu pakai kode 6 digit"
-                : $"{trusted.LastIp} · menunggu sambungan";
-            _arrowLabel.ForeColor = Theme.Muted;
-            _sidebarStatus.Text = "○ Belum terhubung";
+                ? $"di {PositionText()}\npairing dulu pakai kode 6 digit"
+                : $"di {PositionText()}\n{trusted.LastIp} \u00b7 menunggu sambungan";
         }
-        _mutualStatus.Text = !_link.IsConnected
-            ? "Belum terhubung ke PC sebelah"
-            : !Settings.MutualControl
-                ? "Saling kendali: MATI di PC ini"
-                : !_link.PeerMutualControl
-                    ? $"Saling kendali: MATI di {_link.PeerName} (harus nyala di dua device)"
-                : _edge?.IsRemote == true
-                    ? $"Kamu sedang mengendalikan {_link.PeerName}"
-                    : _peerControllingMe
-                        ? $"{_link.PeerName} sedang mengendalikan PC ini"
-                        : $"Terhubung ke {_link.PeerName} — tidak ada yang mengendalikan";
-        _takeoverButton.Enabled = _link.IsConnected && Settings.MutualControl && _link.PeerMutualControl
-            && _edge?.IsRemote != true;
-        _releaseButton.Enabled = _link.IsConnected
-            && (_edge?.IsRemote == true || _peerControllingMe);
-        _disconnectButton.Enabled = _link.IsConnected;
-        _tray.Text = _link.IsConnected ? $"GadLink — terhubung ke {_link.PeerName}" : "GadLink";
+        _positionHint.Text =
+            $"Geser kursor melewati tepi {PositionText()} untuk menyeberang ke pasangan.";
+        _monitorVisual.RefreshState(connected, iControl, Settings.PeerPosition);
+
+        // ---- Saling Kendali page ----
+        _mutualThisState.Text = Settings.MutualControl
+            ? "\u25cf PC ini \u00b7 menyala"
+            : "\u25cb PC ini \u00b7 mati";
+        _mutualThisState.ForeColor = Settings.MutualControl ? Theme.Accent : Theme.Muted;
+        _mutualPeerState.Text = !connected
+            ? "\u25cb Pasangan \u00b7 belum tersambung"
+            : _link.PeerMutualControl
+                ? $"\u25cf {peer} \u00b7 menyala"
+                : $"\u25cb {peer} \u00b7 mati";
+        _mutualPeerState.ForeColor = connected && _link.PeerMutualControl
+            ? Theme.Accent
+            : Theme.Muted;
+        _mutualStatus.Text = !connected
+            ? "Belum tersambung"
+            : iControl
+                ? $"PC ini mengendalikan {peer}"
+                : peerControls
+                    ? $"{peer} mengendalikan PC ini"
+                    : "Tidak ada yang mengendalikan";
+        _mutualDetail.Text = !connected
+            ? "Sambungkan pasangan di halaman Komputer dulu. Kursor di PC ini, tidak ada yang mengendalikan."
+            : iControl
+                ? $"Kursor di {peer}. Mouse dan keyboard PC ini sekarang mengendalikan {peer}. " +
+                  "Ctrl+Alt+Esc atau Lepaskan kendali untuk pulang."
+                : peerControls
+                    ? $"Kursor di PC ini, digerakkan dari {peer}. Mouse/keyboard PC ini ditahan " +
+                      "\u2014 Ctrl+Alt+Esc untuk mengambil alih."
+                    : !Settings.MutualControl
+                        ? "Saling kendali mati di PC ini \u2014 nyalakan toggle di atas. Kursor di PC ini."
+                        : !_link.PeerMutualControl
+                            ? $"Saling kendali mati di {peer} \u2014 harus menyala di kedua device. Kursor di PC ini."
+                            : "Geser kursor ke tepi layar, atau ambil alih dari sini. Kursor di PC ini.";
+        _takeoverButton.Text = connected && peer.Length <= 20
+            ? $"Ambil alih {peer}"
+            : "Ambil alih pasangan";
+        _takeoverButton.Enabled = connected && mutualBothOn && !iControl;
+        _releaseButton.Enabled = connected && (iControl || peerControls);
+        _disconnectButton.Enabled = connected;
+
+        // ---- sidebar + tray ----
+        _sidebarDot.ForeColor = connected ? Theme.Green : Theme.Muted;
+        _sidebarStatus.Text = connected ? $"Tersambung\n{peer}" : "Belum tersambung";
+        _tray.Text = iControl
+            ? "GadLink \u2014 mengendalikan pasangan"
+            : peerControls
+                ? "GadLink \u2014 dikendalikan pasangan"
+                : connected
+                    ? "GadLink \u2014 tersambung"
+                    : "GadLink";
     }
 
     private string PositionText() => Settings.PeerPosition switch
@@ -1384,6 +1555,7 @@ public sealed class MainForm : Form
         {
             _edge?.Reset();
         }
+        Ui(UpdateStatus);
     }
 
     // ------------------------------------------------------- remote replay
