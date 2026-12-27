@@ -102,7 +102,32 @@ public class MainActivity extends Activity {
         row.addView(down);
         root.addView(row);
 
-        textField = field("Ketik untuk PC...");
+        textField = field("Ketik untuk PC (langsung terkirim)...");
+        // Real-time typing: every new character goes straight to the PC,
+        // deletions send Backspace, like a real keyboard.
+        textField.addTextChangedListener(new android.text.TextWatcher() {
+            private String before = "";
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                before = s.toString();
+            }
+            @Override public void onTextChanged(CharSequence s, int start, int beforeCount, int count) {
+                String now = s.toString();
+                if (now.length() > before.length() && now.startsWith(before)) {
+                    post("/type", now.substring(before.length()));
+                } else if (now.length() < before.length() && before.startsWith(now)) {
+                    for (int i = 0; i < before.length() - now.length(); i++)
+                        post("/key?vk=8", "");
+                } else if (!now.equals(before)) {
+                    // Edited in the middle: resend the changed tail.
+                    int common = 0;
+                    while (common < Math.min(before.length(), now.length())
+                            && before.charAt(common) == now.charAt(common)) common++;
+                    for (int i = common; i < before.length(); i++) post("/key?vk=8", "");
+                    if (now.length() > common) post("/type", now.substring(common));
+                }
+            }
+            @Override public void afterTextChanged(android.text.Editable s) { }
+        });
         root.addView(textField);
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
