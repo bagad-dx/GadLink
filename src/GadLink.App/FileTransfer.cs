@@ -28,6 +28,57 @@ public sealed class FileTransfer : IDisposable
     public event Action<string[]>? FilesReceived;
     public event Action<byte[]>? ImageReceived;
 
+    /// <summary>Live transfer state for the UI progress banner, both sides.</summary>
+    public sealed record TransferProgress(
+        bool Sending, string Name, long Done, long Total,
+        double BytesPerSecond, bool Finished, bool Failed, string? Error);
+
+    public event Action<TransferProgress>? ProgressChanged;
+
+    /// <summary>Throttled progress emitter with a smoothed speed estimate.</summary>
+    private sealed class ProgressTracker
+    {
+        private readonly FileTransfer _owner;
+        private readonly bool _sending;
+        private readonly string _name;
+        private readonly long _total;
+        private readonly DateTime _started = DateTime.UtcNow;
+        private DateTime _lastEmit = DateTime.MinValue;
+        private long _lastDone;
+        private double _speed;
+
+        public ProgressTracker(FileTransfer owner, bool sending, string name, long total)
+        {
+            _owner = owner;
+            _sending = sending;
+            _name = name;
+            _total = total;
+        }
+
+        public void Report(long done, bool force = false)
+        {
+            var now = DateTime.UtcNow;
+            var elapsed = (now - _lastEmit).TotalSeconds;
+            if (!force && elapsed < 0.5) return;
+            if (_lastEmit != DateTime.MinValue && elapsed > 0)
+            {
+                var instant = (done - _lastDone) / elapsed;
+                _speed = _speed <= 0 ? instant : _speed * 0.6 + instant * 0.4;
+            }
+            _lastEmit = now;
+            _lastDone = done;
+            _owner.ProgressChanged?.Invoke(new TransferProgress(
+                _sending, _name, done, _total, _speed, false, false, null));
+        }
+
+        public void Finished() => _owner.ProgressChanged?.Invoke(new TransferProgress(
+            _sending, _name, _total, _total, _speed, true, false, null));
+
+        public void Failed(long done, string error) =>
+            _owner.ProgressChanged?.Invoke(new TransferProgress(
+                _sending, _name, done, _total, _speed, false, true, error));
+    }
+
     public FileTransfer(PeerLink link) => _link = link;
 
     private sealed class Manifest
@@ -101,6 +152,11 @@ public sealed class FileTransfer : IDisposable
         Log?.Invoke($"Mengirim {topLevel.Count} item ({FormatBytes(total)}) ke {_link.PeerName}...");
         var sent = 0L;
         var lastLogged = 0L;
+        var progress = new ProgressTracker(this, sending: true,
+            string.Join(", ", topLevel), total);
+        progress.Report(0, force: true);
+        try
+        {
         await SendAsync(manifest, async stream =>
         {
             foreach (var entry in entries)
@@ -112,6 +168,7 @@ public sealed class FileTransfer : IDisposable
                 {
                     await stream.WriteAsync(buffer.AsMemory(0, read));
                     sent += read;
+                    progress.Report(sent);
                     if (total > 100L * 1024 * 1024 && sent - lastLogged >= 256L * 1024 * 1024)
                     {
                         lastLogged = sent;
@@ -120,7 +177,14 @@ public sealed class FileTransfer : IDisposable
                 }
             }
         });
+        progress.Finished();
         Log?.Invoke($"File terkirim ke {_link.PeerName} ({FormatBytes(total)}). Paste di sana dengan Ctrl+V.");
+        }
+        catch (Exception ex)
+        {
+            progress.Failed(sent, ex.Message);
+            Log?.Invoke("Mengirim file gagal: " + ex.Message);
+        }
     }
 
     private static string FormatBytes(long bytes) => bytes switch
@@ -323,6 +387,8 @@ public sealed class FileTransfer : IDisposable
     {
         using (client)
         {
+            ProgressTracker? receiveProgress = null;
+            Func<long> receiveDone = () => 0;
             try
             {
                 var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
@@ -384,6 +450,13 @@ public sealed class FileTransfer : IDisposable
                 var reader = new FrameReader(stream, key);
                 var receivedBytes = 0L;
                 var lastLogged = 0L;
+                var progress = new ProgressTracker(this, sending: false,
+                    manifest.TopLevel.Count > 0
+                        ? string.Join(", ", manifest.TopLevel)
+                        : "File dari " + _link.PeerName, total);
+                progress.Report(0, force: true);
+                receiveProgress = progress;
+                receiveDone = () => receivedBytes;
                 foreach (var file in manifest.Files)
                 {
                     var path = SafeRelativePath(staging, file.Name)
@@ -393,6 +466,7 @@ public sealed class FileTransfer : IDisposable
                     await reader.CopyExactAsync(file.Size, output, take =>
                     {
                         receivedBytes += take;
+                        progress.Report(receivedBytes);
                         if (total > 100L * 1024 * 1024
                             && receivedBytes - lastLogged >= 256L * 1024 * 1024)
                         {
@@ -403,12 +477,15 @@ public sealed class FileTransfer : IDisposable
                 }
                 if (receivedTop.Count == 0)
                     receivedTop.AddRange(Directory.GetFileSystemEntries(staging));
+                progress.Finished();
+                receiveProgress = null;
                 Log?.Invoke($"Menerima {receivedTop.Count} item dari {_link.PeerName} ({FormatBytes(total)}). Paste dengan Ctrl+V.");
                 await WriteFrameAsync(stream, key, Encoding.UTF8.GetBytes("OK"));
                 FilesReceived?.Invoke(receivedTop.ToArray());
             }
             catch (Exception ex)
             {
+                receiveProgress?.Failed(receiveDone(), ex.Message);
                 Log?.Invoke("Transfer file gagal: " + ex.Message);
             }
         }

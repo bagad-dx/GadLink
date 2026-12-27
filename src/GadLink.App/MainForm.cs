@@ -82,6 +82,15 @@ public sealed class MainForm : Form
     private readonly Button _releaseButton = new RoundedButton();
     private readonly Button _touchButton = new RoundedButton();
     private readonly NotifyIcon _tray = new();
+    // Transfer progress banner, visible on every page while files move.
+    private readonly RoundedPanel _transferBanner = new();
+    private readonly Label _transferTitle = new();
+    private readonly Label _transferDetail = new();
+    private readonly Panel _transferBar = new();
+    private double _transferFraction;
+    private bool _transferFailed;
+    private readonly System.Windows.Forms.Timer _transferHideTimer =
+        new() { Interval = 8000 };
     private readonly System.Windows.Forms.Timer _autoConnectTimer = new() { Interval = 5000 };
     private readonly System.Windows.Forms.Timer _edgeTimer = new() { Interval = 50 };
     private LinkRole _lastRole = LinkRole.None;
@@ -252,6 +261,61 @@ public sealed class MainForm : Form
         _sidebarStatus.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
         _sidebarStatus.BackColor = Theme.Sidebar;
         sidebar.Controls.Add(_sidebarStatus);
+
+        // ---------------- transfer progress banner ----------------
+        _transferBanner.Location = new Point(34, 596);
+        _transferBanner.Size = new Size(800, 112);
+        _transferBanner.Anchor = AnchorStyles.Left | AnchorStyles.Right
+            | AnchorStyles.Bottom;
+        _transferBanner.Radius = 18;
+        _transferBanner.FillColor = Theme.Card;
+        _transferBanner.BorderColor = Theme.Accent;
+        _transferBanner.Visible = false;
+        _transferTitle.Location = new Point(24, 14);
+        _transferTitle.Size = new Size(752, 30);
+        _transferTitle.AutoSize = false;
+        _transferTitle.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+        _transferTitle.ForeColor = Theme.Text;
+        _transferTitle.BackColor = Theme.Card;
+        _transferBanner.Controls.Add(_transferTitle);
+        _transferBar.Location = new Point(24, 52);
+        _transferBar.Size = new Size(752, 14);
+        _transferBar.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _transferBar.BackColor = Theme.Card;
+        _transferBar.Paint += (_, e) =>
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var track = new Rectangle(0, 0, _transferBar.Width - 1, _transferBar.Height - 1);
+            using (var path = RoundedPanel.RoundedPath(track, 7))
+            using (var fill = new SolidBrush(Theme.Faint))
+                g.FillPath(fill, path);
+            var width = (int)(_transferBar.Width
+                * Math.Clamp(_transferFraction, 0, 1));
+            if (width > 14)
+            {
+                var bar = new Rectangle(0, 0, width - 1, _transferBar.Height - 1);
+                using var path = RoundedPanel.RoundedPath(bar, 7);
+                using var fill = new SolidBrush(
+                    _transferFailed ? Theme.Danger : Theme.Accent);
+                g.FillPath(fill, path);
+            }
+        };
+        _transferBanner.Controls.Add(_transferBar);
+        _transferDetail.Location = new Point(24, 74);
+        _transferDetail.Size = new Size(752, 28);
+        _transferDetail.AutoSize = false;
+        _transferDetail.Font = new Font("Segoe UI", 10f);
+        _transferDetail.ForeColor = Theme.Muted;
+        _transferDetail.BackColor = Theme.Card;
+        _transferBanner.Controls.Add(_transferDetail);
+        content.Controls.Add(_transferBanner);
+        _transferBanner.BringToFront();
+        _transferHideTimer.Tick += (_, _) =>
+        {
+            _transferHideTimer.Stop();
+            _transferBanner.Visible = false;
+        };
 
         // ---------------- page: Komputer ----------------
         computersPage.Controls.Add(PageTitle("Komputer",
@@ -1038,6 +1102,7 @@ public sealed class MainForm : Form
             }
         });
         _files.Log += message => Ui(() => Log(message));
+        _files.ProgressChanged += progress => Ui(() => ShowTransferProgress(progress));
         _phone.Log += message => Ui(() => Log(message));
         _phone.OnTouchMove = TouchMove;
         _phone.OnTouchClick = TouchClick;
@@ -2128,6 +2193,69 @@ public sealed class MainForm : Form
         RemoveClipboardFormatListener(Handle);
         Close();
     }
+
+    private void ShowTransferProgress(FileTransfer.TransferProgress progress)
+    {
+        _transferHideTimer.Stop();
+        _transferFailed = progress.Failed;
+        _transferFraction = progress.Total > 0
+            ? (double)progress.Done / progress.Total : 0;
+        var percent = (int)Math.Round(_transferFraction * 100);
+        var direction = progress.Sending
+            ? $"Mengirim ke {_link.PeerName}" : $"Menerima dari {_link.PeerName}";
+        if (progress.Finished)
+        {
+            _transferTitle.Text = progress.Sending
+                ? $"Selesai terkirim: {progress.Name}"
+                : $"Selesai diterima: {progress.Name}";
+            _transferDetail.Text = progress.Sending
+                ? $"{FormatTransferBytes(progress.Total)} terkirim. Paste di sana dengan Ctrl+V."
+                : $"{FormatTransferBytes(progress.Total)} diterima. Paste dengan Ctrl+V.";
+            _transferHideTimer.Start();
+            _tray.ShowBalloonTip(4000, "GadLink", _transferTitle.Text,
+                ToolTipIcon.Info);
+        }
+        else if (progress.Failed)
+        {
+            _transferTitle.Text = $"Transfer gagal: {progress.Name}";
+            _transferDetail.Text =
+                $"{FormatTransferBytes(progress.Done)} dari {FormatTransferBytes(progress.Total)} ({percent}%). {progress.Error}";
+            _transferHideTimer.Start();
+            _tray.ShowBalloonTip(5000, "GadLink", _transferTitle.Text,
+                ToolTipIcon.Warning);
+        }
+        else
+        {
+            _transferTitle.Text = $"{direction}: {progress.Name} \u2014 {percent}%";
+            var speed = progress.BytesPerSecond > 0
+                ? $"{FormatTransferBytes((long)progress.BytesPerSecond)}/detik"
+                : "menghitung kecepatan...";
+            var eta = "";
+            if (progress.BytesPerSecond > 0 && progress.Total > progress.Done)
+            {
+                var seconds = (progress.Total - progress.Done)
+                    / progress.BytesPerSecond;
+                eta = seconds >= 3600
+                    ? $" \u00b7 sisa sekitar {seconds / 3600:0.0} jam"
+                    : seconds >= 60
+                        ? $" \u00b7 sisa sekitar {seconds / 60:0} menit"
+                        : $" \u00b7 sisa sekitar {seconds:0} detik";
+            }
+            _transferDetail.Text =
+                $"{FormatTransferBytes(progress.Done)} dari {FormatTransferBytes(progress.Total)} \u00b7 {speed}{eta}. Jangan tutup GadLink.";
+        }
+        _transferBanner.Visible = true;
+        _transferBanner.BringToFront();
+        _transferBar.Invalidate();
+    }
+
+    private static string FormatTransferBytes(long bytes) => bytes switch
+    {
+        >= 1024L * 1024 * 1024 => $"{bytes / 1024.0 / 1024 / 1024:0.00} GB",
+        >= 1024 * 1024 => $"{bytes / 1024.0 / 1024:0.0} MB",
+        >= 1024 => $"{bytes / 1024} KB",
+        _ => $"{bytes} B",
+    };
 
     private void Log(string message)
     {
