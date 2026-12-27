@@ -25,8 +25,8 @@ public sealed class MainForm : Form
         RawMouseInput.Register(Handle);
         try
         {
-            var dark = 0;
-            // DWMWA_USE_IMMERSIVE_DARK_MODE off: light title bar for the v2 theme.
+            var dark = Theme.Dark ? 1 : 0;
+            // DWMWA_USE_IMMERSIVE_DARK_MODE follows the chosen theme.
             DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
         }
         catch
@@ -54,6 +54,7 @@ public sealed class MainForm : Form
     private readonly ListBox _trusted = new();
     private readonly ToggleSwitch _autoConnect = new();
     private readonly ToggleSwitch _startWithWindows = new();
+    private readonly Dictionary<string, Button> _themeButtons = new();
     private readonly Label _status = new();
     private readonly Label _statusDot = new();
     private readonly Label _cursorWhere = new();
@@ -118,6 +119,7 @@ public sealed class MainForm : Form
 
         _files = new FileTransfer(_link);
 
+        Theme.Dark = ResolveDarkTheme();
         BuildUi();
         WireEvents();
         LoadSettingsIntoUi();
@@ -590,7 +592,7 @@ public sealed class MainForm : Form
         // ---------------- page: Pengaturan ----------------
         settingsPage.Controls.Add(PageTitle("Pengaturan",
             "Nama perangkat, sambungan otomatis, dan catatan aktivitas."));
-        var settingsCard = Card(0, 86, 720, 196);
+        var settingsCard = Card(0, 86, 720, 262);
         settingsCard.Controls.Add(SmallLabel("Nama perangkat ini", 28, 20));
         StyleInput(_deviceName, 28, 44, 340);
         settingsCard.Controls.Add(_deviceName);
@@ -608,9 +610,28 @@ public sealed class MainForm : Form
             "Hotkey kursor kembali: Ctrl+Alt+Esc atau Scroll Lock. " +
             "Tombol X menyembunyikan GadLink ke system tray; keluar lewat klik kanan ikon tray.",
             472, 98, 220));
+        settingsCard.Controls.Add(SmallLabel("Tema tampilan", 28, 184));
+        var themeOptions = new[]
+        {
+            ("light", "Terang"), ("dark", "Gelap"), ("system", "Ikuti Windows"),
+        };
+        for (var i = 0; i < themeOptions.Length; i++)
+        {
+            var (mode, label) = themeOptions[i];
+            var button = new RoundedButton();
+            StyleGhost(button, label, 28 + i * 162, 208, 150);
+            button.Click += (_, _) =>
+            {
+                Settings.ThemeMode = mode;
+                _store.Save();
+                ApplyTheme();
+            };
+            _themeButtons[mode] = button;
+            settingsCard.Controls.Add(button);
+        }
         settingsPage.Controls.Add(settingsCard);
 
-        var logCard = Card(0, 298, 720, 296);
+        var logCard = Card(0, 364, 720, 296);
         logCard.Controls.Add(CardTitle("Catatan aktivitas", 28, 20));
         _log.Multiline = true;
         _log.ReadOnly = true;
@@ -782,11 +803,11 @@ public sealed class MainForm : Form
         button.Location = new Point(x, y);
         button.Size = new Size(width, 42);
         button.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-        button.BackColor = Theme.Accent;
+        button.BackColor = Theme.AccentDark;
         button.ForeColor = Color.White;
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderSize = 1;
-        button.FlatAppearance.BorderColor = Theme.Accent;
+        button.FlatAppearance.BorderColor = Theme.AccentDark;
         button.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
         button.FlatAppearance.MouseDownBackColor = Theme.AccentHover;
         button.Cursor = Cursors.Hand;
@@ -798,7 +819,7 @@ public sealed class MainForm : Form
         button.Location = new Point(x, y);
         button.Size = new Size(width, 42);
         button.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-        button.BackColor = Color.White;
+        button.BackColor = Theme.Card;
         button.ForeColor = Theme.Text;
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderSize = 1;
@@ -832,9 +853,9 @@ public sealed class MainForm : Form
         foreach (var (position, button) in _positionButtons)
         {
             var selected = Settings.PeerPosition == position;
-            button.BackColor = selected ? Theme.Accent : Theme.Bg;
+            button.BackColor = selected ? Theme.AccentDark : Theme.Bg;
             button.ForeColor = selected ? Color.White : Theme.Muted;
-            button.FlatAppearance.BorderColor = selected ? Theme.Accent : Theme.Faint;
+            button.FlatAppearance.BorderColor = selected ? Theme.AccentDark : Theme.Faint;
             button.FlatAppearance.MouseOverBackColor = selected ? Theme.AccentHover : Theme.AccentSoft;
             button.FlatAppearance.MouseDownBackColor = selected ? Theme.AccentHover : Theme.AccentSoft;
             button.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
@@ -994,6 +1015,138 @@ public sealed class MainForm : Form
         };
     }
 
+
+    // ---------------------------------------------------------------- theme
+
+    private bool ResolveDarkTheme()
+    {
+        return Settings.ThemeMode switch
+        {
+            "dark" => true,
+            "light" => false,
+            _ => WindowsUsesDarkTheme(),
+        };
+    }
+
+    private static bool WindowsUsesDarkTheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Switch palette live: remap every captured color from the
+    /// old palette to the new one, then repaint. No restart needed.</summary>
+    private void ApplyTheme()
+    {
+        var dark = ResolveDarkTheme();
+        if (dark != Theme.Dark)
+        {
+            Theme.Dark = dark;
+            RemapColors(this, dark);
+        }
+        RefreshThemeButtons();
+        RefreshPositionButtons();
+        UpdateStatus();
+        Invalidate(true);
+        if (IsHandleCreated)
+        {
+            try
+            {
+                var value = dark ? 1 : 0;
+                DwmSetWindowAttribute(Handle, 20, ref value, sizeof(int));
+            }
+            catch
+            {
+                // Older Windows: title bar keeps its color.
+            }
+        }
+    }
+
+    private void RefreshThemeButtons()
+    {
+        foreach (var (mode, button) in _themeButtons)
+        {
+            var selected = Settings.ThemeMode == mode;
+            button.BackColor = selected ? Theme.AccentDark : Theme.Card;
+            button.ForeColor = selected ? Color.White : Theme.Text;
+            button.FlatAppearance.BorderColor = selected ? Theme.AccentDark : Theme.Faint;
+            button.FlatAppearance.MouseOverBackColor =
+                selected ? Theme.AccentHover : Theme.Bg;
+            button.FlatAppearance.MouseDownBackColor =
+                selected ? Theme.AccentHover : Theme.AccentSoft;
+            button.Invalidate();
+        }
+    }
+
+    // Light <-> dark pairs. Foreground and background differ for white
+    // (text on accent stays white) and teal (bright for text on dark,
+    // deeper fill for buttons).
+    private static readonly (Color Light, Color Dark)[] BgPairs =
+    {
+        (Color.FromArgb(246, 248, 247), Color.FromArgb(18, 20, 19)),
+        (Color.White, Color.FromArgb(30, 34, 32)),
+        (Color.FromArgb(226, 232, 230), Color.FromArgb(52, 60, 57)),
+        (Color.FromArgb(13, 118, 110), Color.FromArgb(13, 148, 136)),
+        (Color.FromArgb(11, 102, 95), Color.FromArgb(15, 165, 150)),
+        (Color.FromArgb(224, 242, 240), Color.FromArgb(19, 55, 50)),
+        (Color.FromArgb(18, 32, 29), Color.FromArgb(237, 242, 240)),
+        (Color.FromArgb(110, 124, 120), Color.FromArgb(154, 168, 163)),
+        (Color.FromArgb(220, 38, 38), Color.FromArgb(248, 113, 113)),
+    };
+
+    private static readonly (Color Light, Color Dark)[] FgPairs =
+    {
+        (Color.FromArgb(18, 32, 29), Color.FromArgb(237, 242, 240)),
+        (Color.FromArgb(110, 124, 120), Color.FromArgb(154, 168, 163)),
+        (Color.FromArgb(13, 118, 110), Color.FromArgb(45, 212, 191)),
+        (Color.FromArgb(220, 38, 38), Color.FromArgb(248, 113, 113)),
+        (Color.FromArgb(226, 232, 230), Color.FromArgb(52, 60, 57)),
+        (Color.FromArgb(246, 248, 247), Color.FromArgb(18, 20, 19)),
+    };
+
+    private static Color Remap(Color color, bool toDark,
+        (Color Light, Color Dark)[] pairs)
+    {
+        if (color.IsEmpty || color.A == 0) return color;
+        foreach (var (light, dark) in pairs)
+        {
+            if (toDark && color.ToArgb() == light.ToArgb()) return dark;
+            if (!toDark && color.ToArgb() == dark.ToArgb()) return light;
+        }
+        return color;
+    }
+
+    private static void RemapColors(Control control, bool toDark)
+    {
+        control.BackColor = Remap(control.BackColor, toDark, BgPairs);
+        control.ForeColor = Remap(control.ForeColor, toDark, FgPairs);
+        if (control is Button button)
+        {
+            button.FlatAppearance.BorderColor =
+                Remap(button.FlatAppearance.BorderColor, toDark, BgPairs);
+            button.FlatAppearance.MouseOverBackColor =
+                Remap(button.FlatAppearance.MouseOverBackColor, toDark, BgPairs);
+            button.FlatAppearance.MouseDownBackColor =
+                Remap(button.FlatAppearance.MouseDownBackColor, toDark, BgPairs);
+        }
+        if (control is RoundedPanel panel)
+        {
+            panel.FillColor = Remap(panel.FillColor, toDark, BgPairs);
+            panel.BorderColor = Remap(panel.BorderColor, toDark, BgPairs);
+        }
+        if (control is NavButton nav) nav.Selected = nav.Selected;
+        foreach (Control child in control.Controls) RemapColors(child, toDark);
+        control.Invalidate();
+    }
+
     private void LoadSettingsIntoUi()
     {
         _deviceName.Text = Settings.DeviceName;
@@ -1001,6 +1154,7 @@ public sealed class MainForm : Form
         _peerIp.Text = Settings.LastPeerIp;
         RefreshPositionButtons();
         _autoConnect.Checked = Settings.AutoConnect;
+        RefreshThemeButtons();
         _mutualControl.Checked = Settings.MutualControl;
         if (string.IsNullOrWhiteSpace(Settings.TouchpadToken))
         {

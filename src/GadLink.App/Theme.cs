@@ -4,37 +4,43 @@ using GadLink.Core;
 namespace GadLink.App;
 
 /// <summary>
-/// GadLink visual identity v2: clean light theme.
-/// Palette taken exactly from the approved UI preview:
-/// BG (246,248,247), CARD white, INK (18,32,29), MUTED (110,124,120),
-/// FAINT (226,232,230), TEAL (13,118,110), TEAL_SOFT (224,242,240),
-/// GREEN (34,197,94).
+/// GadLink visual identity v2: clean simple modern theme, light and
+/// dark palettes. Light palette from the approved UI preview; dark is
+/// neutral charcoal (not busy navy) with slightly lighter cards and
+/// the same single teal accent.
 /// </summary>
 internal static class Theme
 {
-    public static readonly Color Bg = Color.FromArgb(246, 248, 247);
-    public static readonly Color Sidebar = Color.White;
-    public static readonly Color Card = Color.White;
-    public static readonly Color CardBorder = Color.FromArgb(226, 232, 230); // FAINT
-    public static readonly Color InputBg = Color.FromArgb(246, 248, 247);    // BG
-    public static readonly Color Accent = Color.FromArgb(13, 118, 110);       // TEAL
-    public static readonly Color AccentDark = Color.FromArgb(13, 118, 110);   // TEAL (primary fill)
-    public static readonly Color AccentHover = Color.FromArgb(11, 102, 95);
-    public static readonly Color AccentSoft = Color.FromArgb(224, 242, 240);  // TEAL_SOFT
-    public static readonly Color Blue = Color.FromArgb(13, 118, 110);
-    public static readonly Color Text = Color.FromArgb(18, 32, 29);           // INK
-    public static readonly Color Muted = Color.FromArgb(110, 124, 120);
-    public static readonly Color Faint = Color.FromArgb(226, 232, 230);
-    public static readonly Color Green = Color.FromArgb(34, 197, 94);
-    public static readonly Color Danger = Color.FromArgb(220, 38, 38);
+    /// <summary>True when the dark palette is active. Set by MainForm
+    /// from the user's Terang/Gelap/Ikuti Windows choice.</summary>
+    public static bool Dark { get; set; }
+
+    private static Color Pick(int lr, int lg, int lb, int dr, int dg, int db) =>
+        Dark ? Color.FromArgb(dr, dg, db) : Color.FromArgb(lr, lg, lb);
+
+    public static Color Bg => Pick(246, 248, 247, 18, 20, 19);
+    public static Color Sidebar => Pick(255, 255, 255, 30, 34, 32);
+    public static Color Card => Pick(255, 255, 255, 30, 34, 32);
+    public static Color CardBorder => Pick(226, 232, 230, 52, 60, 57);
+    public static Color InputBg => Pick(246, 248, 247, 24, 27, 26);
+    public static Color Accent => Pick(13, 118, 110, 45, 212, 191);
+    public static Color AccentDark => Pick(13, 118, 110, 13, 148, 136);
+    public static Color AccentHover => Pick(11, 102, 95, 15, 165, 150);
+    public static Color AccentSoft => Pick(224, 242, 240, 19, 55, 50);
+    public static Color Blue => Accent;
+    public static Color Text => Pick(18, 32, 29, 237, 242, 240);
+    public static Color Muted => Pick(110, 124, 120, 154, 168, 163);
+    public static Color Faint => Pick(226, 232, 230, 52, 60, 57);
+    public static Color Green => Color.FromArgb(34, 197, 94);
+    public static Color Danger => Pick(220, 38, 38, 248, 113, 113);
 }
 
 /// <summary>Flat white card with a large corner radius and a faint border.</summary>
 internal sealed class RoundedPanel : Panel
 {
     public int Radius { get; set; } = 18;
-    public Color FillColor { get; set; } = Theme.Card;
-    public Color BorderColor { get; set; } = Theme.CardBorder;
+    public Color FillColor { get; set; }
+    public Color BorderColor { get; set; }
 
     public RoundedPanel()
     {
@@ -48,8 +54,10 @@ internal sealed class RoundedPanel : Panel
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
         using var path = RoundedPath(rect, Radius);
-        using var fill = new SolidBrush(FillColor);
-        using var border = new Pen(BorderColor, 1f);
+        using var fill = new SolidBrush(
+            FillColor.IsEmpty ? Theme.Card : FillColor);
+        using var border = new Pen(
+            BorderColor.IsEmpty ? Theme.CardBorder : BorderColor, 1f);
         e.Graphics.FillPath(fill, path);
         e.Graphics.DrawPath(border, path);
     }
@@ -271,7 +279,7 @@ internal sealed class RoundedButton : Button
         // transparent-backed RoundedPanels, so use their fill color.
         var behind = Parent switch
         {
-            RoundedPanel card => card.FillColor,
+            RoundedPanel card => card.FillColor.IsEmpty ? Theme.Card : card.FillColor,
             { BackColor.A: 255 } parent => parent.BackColor,
             _ => Theme.Card,
         };

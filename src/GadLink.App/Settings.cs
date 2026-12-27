@@ -24,6 +24,8 @@ public sealed class AppSettings
     public string TouchpadToken { get; set; } = "";
     public EdgePosition PeerPosition { get; set; } = EdgePosition.Right;
     public bool AutoConnect { get; set; } = true;
+    /// <summary>Tema tampilan: "system" (Ikuti Windows), "light", "dark".</summary>
+    public string ThemeMode { get; set; } = "system";
     public string LastPeerIp { get; set; } = "";
     public List<TrustedPeer> TrustedPeers { get; set; } = new();
 }

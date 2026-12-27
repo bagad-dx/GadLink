@@ -35,17 +35,51 @@ import java.util.concurrent.Executors;
 
 /** GadLink Touchpad: HP mengendalikan PC lewat server touchpad GadLink. */
 public class MainActivity extends Activity {
-    // UI v2 terang.
-    private static final int BG = Color.rgb(246, 248, 247);
-    private static final int CARD = Color.WHITE;
-    private static final int INK = Color.rgb(18, 32, 29);
-    private static final int MUTED = Color.rgb(110, 124, 120);
-    private static final int FAINT = Color.rgb(226, 232, 230);
-    private static final int TEAL = Color.rgb(13, 118, 110);
-    private static final int TEAL_DARK = Color.rgb(10, 95, 89);
-    private static final int TEAL_SOFT = Color.rgb(224, 242, 240);
-    private static final int GREEN = Color.rgb(34, 197, 94);
-    private static final int RED = Color.rgb(220, 38, 38);
+    // UI v2 simpel modern, palet terang/gelap. Nilai diisi applyPalette()
+    // dari pilihan Terang/Gelap/Ikuti HP sebelum UI dibangun.
+    private static int BG;
+    private static int CARD;
+    private static int INK;
+    private static int MUTED;
+    private static int FAINT;
+    private static int TEAL;
+    private static int TEAL_DARK;
+    private static int TEAL_SOFT;
+    private static int GREEN;
+    private static int RED;
+    private static boolean darkTheme;
+
+    private void applyPalette(SharedPreferences prefs) {
+        String mode = prefs.getString("theme_mode", "system");
+        int night = getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        darkTheme = "dark".equals(mode)
+                || ("system".equals(mode)
+                    && night == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        if (darkTheme) {
+            BG = Color.rgb(18, 20, 19);
+            CARD = Color.rgb(30, 34, 32);
+            INK = Color.rgb(237, 242, 240);
+            MUTED = Color.rgb(154, 168, 163);
+            FAINT = Color.rgb(52, 60, 57);
+            TEAL = Color.rgb(45, 212, 191);
+            TEAL_DARK = Color.rgb(13, 148, 136);
+            TEAL_SOFT = Color.rgb(19, 55, 50);
+            GREEN = Color.rgb(34, 197, 94);
+            RED = Color.rgb(248, 113, 113);
+        } else {
+            BG = Color.rgb(246, 248, 247);
+            CARD = Color.WHITE;
+            INK = Color.rgb(18, 32, 29);
+            MUTED = Color.rgb(110, 124, 120);
+            FAINT = Color.rgb(226, 232, 230);
+            TEAL = Color.rgb(13, 118, 110);
+            TEAL_DARK = Color.rgb(10, 95, 89);
+            TEAL_SOFT = Color.rgb(224, 242, 240);
+            GREEN = Color.rgb(34, 197, 94);
+            RED = Color.rgb(220, 38, 38);
+        }
+    }
 
     private static final int CONN_OFF = 0;
     private static final int CONN_ON = 1;
@@ -70,10 +104,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         final SharedPreferences prefs = getSharedPreferences("gadlink", MODE_PRIVATE);
+        applyPalette(prefs);
 
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-        if (Build.VERSION.SDK_INT >= 23) {
+        if (Build.VERSION.SDK_INT >= 23 && !darkTheme) {
             getWindow().getDecorView().setSystemUiVisibility(
                     View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         }
@@ -422,6 +457,35 @@ public class MainActivity extends Activity {
                     android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
         });
         root.addView(download);
+        // Pilihan tema: Terang / Gelap / Ikuti HP.
+        LinearLayout themeRow = new LinearLayout(this);
+        themeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams themeRowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
+        themeRowParams.setMargins(0, dp(12), 0, 0);
+        themeRow.setLayoutParams(themeRowParams);
+        String[][] themeOptions = {
+                {"light", "Terang"}, {"dark", "Gelap"}, {"system", "Ikuti HP"}};
+        String currentMode = prefs.getString("theme_mode", "system");
+        for (int i = 0; i < themeOptions.length; i++) {
+            final String mode = themeOptions[i][0];
+            boolean selected = mode.equals(currentMode);
+            Button themeButton = selected
+                    ? primaryButton(themeOptions[i][1])
+                    : whiteButton(themeOptions[i][1]);
+            themeButton.setTextSize(13);
+            LinearLayout.LayoutParams themeParams =
+                    new LinearLayout.LayoutParams(0, dp(42), 1f);
+            if (i > 0) themeParams.setMargins(dp(8), 0, 0, 0);
+            themeButton.setLayoutParams(themeParams);
+            themeButton.setOnClickListener(v -> {
+                prefs.edit().putString("theme_mode", mode).apply();
+                recreate();
+            });
+            themeRow.addView(themeButton);
+        }
+        root.addView(themeRow);
+
         TextView footer = new TextView(this);
         footer.setText("WiFi lokal · tanpa kuota");
         footer.setTextColor(MUTED);
@@ -478,8 +542,9 @@ public class MainActivity extends Activity {
             states.addState(new int[]{android.R.attr.state_pressed},
                     rounded(TEAL_DARK, 16, 0, 0));
             states.addState(new int[]{-android.R.attr.state_enabled},
-                    rounded(Color.rgb(148, 184, 179), 16, 0, 0));
-            states.addState(new int[]{}, rounded(TEAL, 16, 0, 0));
+                    rounded(darkTheme ? FAINT : Color.rgb(148, 184, 179), 16, 0, 0));
+            states.addState(new int[]{},
+                    rounded(darkTheme ? TEAL_DARK : TEAL, 16, 0, 0));
         } else {
             states.addState(new int[]{android.R.attr.state_pressed},
                     rounded(TEAL_SOFT, 16, FAINT, 1));
