@@ -36,6 +36,11 @@ public sealed class PhoneLink : IDisposable
     public Action<int>? OnTouchScroll { get; set; }
     public Action<string>? OnTouchType { get; set; }
     public Action<int>? OnTouchKey { get; set; }
+    // Scan-then-connect approval: MainForm shows an Izinkan/Tolak popup
+    // on this PC; only on Izinkan does the phone receive the token.
+    // The token is never in the broadcast scan reply.
+    public Func<string, string, Task<bool>>? OnPairRequest { get; set; }
+    private int _pairPending;
     public string? SharedFilePath { get; set; }
 
     // ---------------------------------------------------------- PC -> phone
@@ -210,7 +215,8 @@ public sealed class PhoneLink : IDisposable
     // APK "Scan PC di WiFi": phone broadcasts GADLINK_SCAN on UDP 47824,
     // we reply unicast with PC name + LAN IP + touchpad port so the user
     // never types an IP. The token is deliberately NOT in the reply;
-    // it is still read once from the HP menu and saved on the phone.
+    // the phone gets it only after the user taps Izinkan on the
+    // /pair-request popup on this PC, then saves it per device.
     private void StartScanResponder(CancellationToken token)
     {
         try
@@ -314,6 +320,11 @@ public sealed class PhoneLink : IDisposable
 
                 var uri = new Uri("http://localhost" + target);
                 var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+                if (uri.AbsolutePath == "/pair-request")
+                {
+                    await HandlePairRequest(client, stream, query["name"]);
+                    return;
+                }
                 if (query["t"] != TouchpadToken)
                 {
                     await Respond(stream, 403, "text/plain", "token salah");
@@ -390,6 +401,55 @@ OnTouchKey?.Invoke(ParseInt(query["vk"]));
         }
     }
 
+    private async Task HandlePairRequest(TcpClient client, NetworkStream stream, string? rawName)
+    {
+        var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "?";
+        var phoneName = SanitizePhoneName(rawName);
+        if (OnPairRequest is null)
+        {
+            await Respond(stream, 403, "text/plain", "ditolak");
+            return;
+        }
+        if (Interlocked.Exchange(ref _pairPending, 1) == 1)
+        {
+            await Respond(stream, 429, "text/plain", "sibuk");
+            return;
+        }
+        try
+        {
+            Log?.Invoke($"HP {phoneName} ({remoteIp}) minta tersambung, menunggu izin di PC ini.");
+            var approval = OnPairRequest(phoneName, remoteIp);
+            var finished = await Task.WhenAny(approval, Task.Delay(TimeSpan.FromSeconds(60)));
+            if (finished != approval)
+            {
+                Log?.Invoke($"Permintaan HP {phoneName} ({remoteIp}) kedaluwarsa tanpa izin.");
+                await Respond(stream, 408, "text/plain", "kedaluwarsa");
+                return;
+            }
+            if (await approval)
+            {
+                Log?.Invoke($"HP {phoneName} ({remoteIp}) diizinkan tersambung.");
+                await Respond(stream, 200, "text/plain", TouchpadToken);
+            }
+            else
+            {
+                Log?.Invoke($"HP {phoneName} ({remoteIp}) ditolak di PC ini.");
+                await Respond(stream, 403, "text/plain", "ditolak");
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _pairPending, 0);
+        }
+    }
+
+    private static string SanitizePhoneName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "HP";
+        var clean = new string(raw.Where(c => !char.IsControl(c)).Take(40).ToArray()).Trim();
+        return clean.Length == 0 ? "HP" : clean;
+    }
+
     private static int IndexOfHeaderEnd(byte[] data)
     {
         for (var i = 0; i + 3 < data.Length; i++)
@@ -401,7 +461,14 @@ OnTouchKey?.Invoke(ParseInt(query["vk"]));
     private static async Task Respond(NetworkStream stream, int status, string type, string body)
     {
         var bytes = Encoding.UTF8.GetBytes(body);
-        var reason = status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found";
+        var reason = status switch
+        {
+            200 => "OK",
+            403 => "Forbidden",
+            408 => "Request Timeout",
+            429 => "Too Many Requests",
+            _ => "Not Found",
+        };
         var header = Encoding.ASCII.GetBytes(
             $"HTTP/1.1 {status} {reason}\r\nContent-Type: {type}\r\n" +
             $"Content-Length: {bytes.Length}\r\nConnection: close\r\n\r\n");

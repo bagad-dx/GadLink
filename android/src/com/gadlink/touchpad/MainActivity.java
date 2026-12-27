@@ -21,6 +21,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -99,6 +101,7 @@ public class MainActivity extends Activity {
     private String lastHeader = "";
     private String lastMessage = "";
     private boolean suppressType;
+    private boolean tokenVisible;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -183,7 +186,7 @@ public class MainActivity extends Activity {
         ipLabel.setLayoutParams(new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f));
         labels.addView(ipLabel);
-        TextView tokenLabel = label("Token · diisi sekali");
+        TextView tokenLabel = label("Token · otomatis dari scan");
         LinearLayout.LayoutParams tokenLabelParams = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         tokenLabelParams.setMargins(dp(8), 0, 0, 0);
@@ -204,7 +207,7 @@ public class MainActivity extends Activity {
         ipField.setText(prefs.getString("ip", ""));
         ipField.setLayoutParams(new LinearLayout.LayoutParams(0, dp(46), 1.1f));
         fields.addView(ipField);
-        tokenField = field("Token dari menu HP");
+        tokenField = field("Token otomatis");
         tokenField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -214,6 +217,24 @@ public class MainActivity extends Activity {
         tokenParams.setMargins(dp(8), 0, 0, 0);
         tokenField.setLayoutParams(tokenParams);
         fields.addView(tokenField);
+        Button eye = whiteButton("Lihat");
+        LinearLayout.LayoutParams eyeParams =
+                new LinearLayout.LayoutParams(dp(64), dp(46));
+        eyeParams.setMargins(dp(8), 0, 0, 0);
+        eye.setLayoutParams(eyeParams);
+        eye.setOnClickListener(v -> {
+            tokenVisible = !tokenVisible;
+            int cursor = tokenField.getSelectionStart();
+            tokenField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                    | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    | (tokenVisible
+                        ? android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        : android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            eye.setText(tokenVisible ? "Sembunyi" : "Lihat");
+            if (cursor >= 0) tokenField.setSelection(
+                    Math.min(cursor, tokenField.getText().length()));
+        });
+        fields.addView(eye);
         connCard.addView(fields);
 
         LinearLayout connButtons = new LinearLayout(this);
@@ -236,13 +257,14 @@ public class MainActivity extends Activity {
             String ip = cleanIp(ipField.getText().toString());
             String token = tokenField.getText().toString().trim();
             ipField.setText(ip);
-            prefs.edit().putString("ip", ip).putString("token", token).apply();
+            prefs.edit().putString("ip", ip).putString("token", token)
+                    .putString("token_" + ip, token).apply();
             refreshTarget(prefs);
             if (ip.isEmpty() || token.isEmpty()) {
                 setConn(CONN_OFF, "Belum tersambung",
-                        "IP PC dan token belum lengkap. Scan PC di WiFi untuk "
-                                + "mengisi IP otomatis, token diisi sekali dari "
-                                + "menu HP GadLink.");
+                        "IP PC dan token belum lengkap. Tekan Scan PC di "
+                                + "WiFi, pilih PC-nya, lalu klik Izinkan di PC "
+                                + "itu. Token terisi otomatis.");
                 return;
             }
             checkConnection(ip, token,
@@ -509,9 +531,8 @@ public class MainActivity extends Activity {
                             + "untuk menggerakkan kursor PC.");
         } else {
             setConn(CONN_OFF, "Belum tersambung",
-                    "Tekan Scan PC di WiFi (GadLink di PC harus nyala, "
-                            + "touchpad aktif), token diisi sekali dari menu "
-                            + "HP GadLink.");
+                    "Tekan Scan PC di WiFi, pilih PC-nya, lalu klik "
+                            + "Izinkan di PC itu. Token terisi otomatis.");
         }
     }
 
@@ -678,8 +699,9 @@ public class MainActivity extends Activity {
                             setConn(CONN_ON, "Tersambung", successMessage));
                 } else {
                     runOnUiThread(() -> setConn(CONN_OFF, "Gagal tersambung",
-                            "Gagal (" + code + "). Cek token dan touchpad "
-                                    + "GadLink sudah nyala."));
+                            "Gagal (" + code + "). Token untuk PC ini "
+                                    + "tidak cocok. Tekan Scan PC di WiFi, "
+                                    + "pilih PC-nya, klik Izinkan di PC itu."));
                 }
             } catch (Exception e) {
                 runOnUiThread(() -> setConn(CONN_OFF, "Tidak tersambung",
@@ -837,8 +859,8 @@ public class MainActivity extends Activity {
             list.addView(rowView);
         }
         TextView note = new TextView(this);
-        note.setText("IP langsung terisi otomatis. Token cukup diisi sekali, "
-                + "lalu tersimpan.");
+        note.setText("Tap PC-nya, lalu klik Izinkan di PC itu. Token "
+                + "terisi otomatis dan tersimpan per PC.");
         note.setTextColor(MUTED);
         note.setTextSize(12.5f);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
@@ -854,24 +876,108 @@ public class MainActivity extends Activity {
     }
 
     private void applyScannedIp(SharedPreferences prefs, String ip, String name) {
-        String token = tokenField.getText().toString().trim();
         ipField.setText(ip);
-        prefs.edit()
-                .putString("ip", ip)
-                .putString("pc_name", name)
-                .putString("token", token)
-                .apply();
+        String saved = prefs.getString("token_" + ip, "").trim();
+        // Migrasi token lama: hanya dipakai kalau IP tersimpan memang IP ini.
+        if (saved.isEmpty() && ip.equals(cleanIp(prefs.getString("ip", "")))) {
+            saved = prefs.getString("token", "").trim();
+        }
+        prefs.edit().putString("ip", ip).putString("pc_name", name).apply();
         refreshTarget(prefs);
-        Toast.makeText(this, "IP PC terisi: " + ip, Toast.LENGTH_SHORT).show();
-        if (token.isEmpty()) {
-            setConn(CONN_BUSY, "PC ditemukan",
-                    "PC ditemukan: " + name + " (" + ip + "). Isi token sekali "
-                            + "dari menu HP GadLink, lalu Simpan.");
-        } else {
-            checkConnection(ip, token,
+        if (!saved.isEmpty()) {
+            tokenField.setText(saved);
+            prefs.edit().putString("token", saved)
+                    .putString("token_" + ip, saved).apply();
+            checkConnection(ip, saved,
                     "Tersambung ke " + name + " (" + ip + "). Geser di area "
                             + "touchpad untuk menggerakkan kursor PC.");
+        } else {
+            tokenField.setText("");
+            requestPairing(prefs, ip, name);
         }
+    }
+
+    // Minta izin ke PC terpilih: popup Izinkan/Tolak muncul di PC itu.
+    // Token TIDAK pernah datang dari broadcast scan; hanya dari balasan
+    // permintaan ini sesudah user mengizinkan di PC.
+    private void requestPairing(final SharedPreferences prefs,
+                                final String ip, final String name) {
+        setConn(CONN_BUSY, "Menunggu izin...",
+                "Menunggu izin di " + name + ". Klik Izinkan di popup "
+                        + "GadLink pada PC itu.");
+        scanProgress.setVisibility(View.VISIBLE);
+        net.execute(() -> {
+            try {
+                String phone = Build.MODEL == null ? "HP" : Build.MODEL;
+                URL url = new URL("http://" + ip + ":47823/pair-request?name="
+                        + java.net.URLEncoder.encode(phone, "UTF-8"));
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(70000);
+                conn.setDoOutput(true);
+                conn.setFixedLengthStreamingMode(0);
+                try (OutputStream out = conn.getOutputStream()) {
+                    out.write(new byte[0]);
+                }
+                int code = conn.getResponseCode();
+                StringBuilder body = new StringBuilder();
+                java.io.InputStream stream = code == 200
+                        ? conn.getInputStream() : conn.getErrorStream();
+                if (stream != null) {
+                    try (BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) body.append(line);
+                    }
+                }
+                conn.disconnect();
+                String token = body.toString().trim();
+                runOnUiThread(() -> {
+                    scanProgress.setVisibility(View.GONE);
+                    if (code == 200 && !token.isEmpty()) {
+                        tokenField.setText(token);
+                        prefs.edit().putString("ip", ip)
+                                .putString("pc_name", name)
+                                .putString("token", token)
+                                .putString("token_" + ip, token).apply();
+                        refreshTarget(prefs);
+                        Toast.makeText(this, "Tersambung ke " + name,
+                                Toast.LENGTH_SHORT).show();
+                        checkConnection(ip, token,
+                                "Tersambung ke " + name + " (" + ip + "). "
+                                        + "Geser di area touchpad untuk "
+                                        + "menggerakkan kursor PC.");
+                    } else if (code == 403) {
+                        setConn(CONN_OFF, "Ditolak di PC",
+                                "Permintaan ditolak di " + name + ". Tekan "
+                                        + "Scan lagi dan klik Izinkan di PC itu.");
+                    } else if (code == 408) {
+                        setConn(CONN_OFF, "Izin kedaluwarsa",
+                                "Tidak ada izin di " + name + " dalam 1 menit. "
+                                        + "Tekan Scan lagi, lalu klik Izinkan "
+                                        + "di PC itu.");
+                    } else if (code == 429) {
+                        setConn(CONN_OFF, "PC lagi sibuk",
+                                name + " lagi menampilkan permintaan izin lain. "
+                                        + "Tunggu sebentar, lalu Scan lagi.");
+                    } else {
+                        setConn(CONN_OFF, "Gagal tersambung",
+                                "Gagal (" + code + ") dari " + name + ". "
+                                        + "Pastikan GadLink di PC itu versi "
+                                        + "terbaru dan touchpad-nya nyala.");
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    scanProgress.setVisibility(View.GONE);
+                    setConn(CONN_OFF, "Tidak tersambung",
+                            "Tidak sampai ke " + name + " (" + ip + "). Cek "
+                                    + "satu WiFi dan GadLink di PC itu nyala, "
+                                    + "lalu Scan lagi.");
+                });
+            }
+        });
     }
 
     private void post(String path, String body) {
@@ -905,8 +1011,9 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> setConn(CONN_ON, "Tersambung", null));
                 } else {
                     runOnUiThread(() -> setConn(CONN_OFF, "Gagal tersambung",
-                            "Gagal (" + code + "). Cek token dan touchpad "
-                                    + "GadLink sudah nyala."));
+                            "Gagal (" + code + "). Token untuk PC ini "
+                                    + "tidak cocok. Tekan Scan PC di WiFi, "
+                                    + "pilih PC-nya, klik Izinkan di PC itu."));
                 }
             } catch (Exception e) {
                 runOnUiThread(() -> setConn(CONN_OFF, "Tidak tersambung",

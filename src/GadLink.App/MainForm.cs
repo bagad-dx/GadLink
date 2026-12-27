@@ -908,6 +908,98 @@ public sealed class MainForm : Form
     }
 
 
+    /// <summary>
+    /// Popup izin HP: scan di APK memilih PC ini, user di PC ini yang
+    /// memutuskan. Non-blocking untuk server touchpad (TaskCompletionSource),
+    /// selalu di thread UI, muncul walau jendela utama di tray.
+    /// </summary>
+    private Task<bool> AskPhoneApprovalAsync(string phoneName, string remoteIp)
+    {
+        var completion = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        Ui(() =>
+        {
+            var form = new Form
+            {
+                Text = "GadLink \u2014 izin HP",
+                StartPosition = FormStartPosition.CenterScreen,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                ShowInTaskbar = true,
+                TopMost = true,
+                ClientSize = new Size(420, 210),
+                BackColor = Theme.Bg,
+                Font = new Font("Segoe UI", 10.5f),
+            };
+            var title = new Label
+            {
+                Text = "HP mau tersambung",
+                Font = new Font("Segoe UI", 16f, FontStyle.Bold),
+                ForeColor = Theme.Text,
+                AutoSize = false,
+                Location = new Point(24, 20),
+                Size = new Size(372, 34),
+            };
+            var body = new Label
+            {
+                Text = $"{phoneName} ({remoteIp}) mau mengendalikan PC ini " +
+                       "lewat touchpad GadLink. Izinkan?",
+                ForeColor = Theme.Muted,
+                AutoSize = false,
+                Location = new Point(24, 58),
+                Size = new Size(372, 52),
+            };
+            var allow = new RoundedButton
+            {
+                Text = "Izinkan",
+                Location = new Point(24, 140),
+                Size = new Size(180, 46),
+                BackColor = Theme.AccentDark,
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+            };
+            allow.FlatAppearance.BorderSize = 0;
+            var deny = new RoundedButton
+            {
+                Text = "Tolak",
+                Location = new Point(216, 140),
+                Size = new Size(180, 46),
+                BackColor = Theme.Card,
+                ForeColor = Theme.Text,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+            };
+            deny.FlatAppearance.BorderColor = Theme.Faint;
+            var timer = new System.Windows.Forms.Timer { Interval = 55000 };
+            void Finish(bool approved)
+            {
+                timer.Stop();
+                completion.TrySetResult(approved);
+                form.Close();
+            }
+            allow.Click += (_, _) => Finish(true);
+            deny.Click += (_, _) => Finish(false);
+            form.FormClosed += (_, _) =>
+            {
+                timer.Dispose();
+                completion.TrySetResult(false);
+            };
+            timer.Tick += (_, _) => Finish(false);
+            form.Controls.Add(title);
+            form.Controls.Add(body);
+            form.Controls.Add(allow);
+            form.Controls.Add(deny);
+            form.AcceptButton = allow;
+            form.CancelButton = deny;
+            timer.Start();
+            form.Show();
+            form.Activate();
+        });
+        return completion.Task;
+    }
+
     // --------------------------------------------------------------- wiring
 
     private void WireEvents()
@@ -952,6 +1044,7 @@ public sealed class MainForm : Form
         _phone.OnTouchScroll = TouchScroll;
         _phone.OnTouchType = TouchType;
         _phone.OnTouchKey = TouchKey;
+        _phone.OnPairRequest = AskPhoneApprovalAsync;
         _files.FilesReceived += paths => Ui(() => ApplyRemoteFiles(paths));
         _files.ImageReceived += png => Ui(() => ApplyRemoteImage(png));
         _link.Discovered += (name, ip) => Ui(() =>
