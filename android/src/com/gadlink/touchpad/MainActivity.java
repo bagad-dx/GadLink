@@ -14,6 +14,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -57,6 +62,10 @@ public class MainActivity extends Activity {
         tokenField = field("Token dari alamat touchpad GadLink (sesudah t=)");
         tokenField.setText(prefs.getString("token", ""));
         root.addView(tokenField);
+
+        Button scan = button("Scan PC di WiFi");
+        scan.setOnClickListener(v -> scanPcs(prefs));
+        root.addView(scan);
 
         Button save = button("Simpan & sambungkan");
         save.setOnClickListener(v -> {
@@ -103,6 +112,11 @@ public class MainActivity extends Activity {
         root.addView(row);
 
         textField = field("Ketik untuk PC (langsung terkirim)...");
+        // No composing/suggestions: Gboard otherwise holds characters
+        // back and the watcher only fires in batches, not real-time.
+        textField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         // Real-time typing: every new character goes straight to the PC,
         // deletions send Backspace, like a real keyboard.
         textField.addTextChangedListener(new android.text.TextWatcher() {
@@ -133,7 +147,8 @@ public class MainActivity extends Activity {
         row2.setOrientation(LinearLayout.HORIZONTAL);
         Button send = button("Kirim teks");
         send.setOnClickListener(v -> {
-            post("/type", textField.getText().toString());
+            // Text already sent per character; just clear the field
+            // without triggering backspaces.
             textField.setText("");
         });
         Button enter = button("Enter");
@@ -164,6 +179,71 @@ public class MainActivity extends Activity {
         root.addView(download);
 
         setContentView(root);
+    }
+
+    // Broadcast GADLINK_SCAN on UDP 47824; every GadLink PC with its
+    // touchpad on replies with name|LAN IP|port (never the token).
+    // One PC found: fill the IP right away. Several: pick from a list.
+    private void scanPcs(SharedPreferences prefs) {
+        status.setText("Mencari PC GadLink di WiFi...");
+        net.execute(() -> {
+            LinkedHashMap<String, String> found = new LinkedHashMap<>();
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.setBroadcast(true);
+                socket.setSoTimeout(400);
+                byte[] payload = "GADLINK_SCAN".getBytes(StandardCharsets.US_ASCII);
+                DatagramPacket request = new DatagramPacket(payload, payload.length,
+                        InetAddress.getByName("255.255.255.255"), 47824);
+                socket.send(request);
+                long deadline = System.currentTimeMillis() + 3000;
+                byte[] buffer = new byte[512];
+                while (System.currentTimeMillis() < deadline) {
+                    DatagramPacket reply = new DatagramPacket(buffer, buffer.length);
+                    try {
+                        socket.receive(reply);
+                    } catch (java.net.SocketTimeoutException e) {
+                        continue;
+                    }
+                    String text = new String(reply.getData(), 0, reply.getLength(),
+                            StandardCharsets.UTF_8).trim();
+                    String[] parts = text.split("\\|");
+                    if (parts.length == 4 && parts[0].equals("GADLINK_PC")) {
+                        String ip = parts[2].isEmpty()
+                                ? reply.getAddress().getHostAddress() : parts[2];
+                        found.put(ip, parts[1] + " (" + ip + ")");
+                    }
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> status.setText(
+                        "Scan gagal. Pastikan HP dan PC satu WiFi."));
+                return;
+            }
+            runOnUiThread(() -> {
+                if (found.isEmpty()) {
+                    status.setText("PC tidak ditemukan. Pastikan GadLink di PC nyala, "
+                            + "touchpad-nya aktif, dan HP-PC satu WiFi.");
+                } else if (found.size() == 1) {
+                    String ip = found.keySet().iterator().next();
+                    applyScannedIp(prefs, ip, found.get(ip));
+                } else {
+                    ArrayList<String> ips = new ArrayList<>(found.keySet());
+                    CharSequence[] labels = found.values().toArray(new CharSequence[0]);
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("Pilih PC")
+                            .setItems(labels, (dialog, which) ->
+                                    applyScannedIp(prefs, ips.get(which), labels[which].toString()))
+                            .show();
+                }
+            });
+        });
+    }
+
+    private void applyScannedIp(SharedPreferences prefs, String ip, String label) {
+        ipField.setText(ip);
+        prefs.edit().putString("ip", ip).apply();
+        status.setText("PC ditemukan: " + label
+                + ". Token tetap dari menu HP GadLink, isi sekali lalu Simpan.");
+        Toast.makeText(this, "IP PC terisi: " + ip, Toast.LENGTH_SHORT).show();
     }
 
     private EditText field(String hint) {

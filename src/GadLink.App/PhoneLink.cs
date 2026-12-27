@@ -16,8 +16,10 @@ namespace GadLink.App;
 public sealed class PhoneLink : IDisposable
 {
     public const int TouchpadPort = 47823;
+    public const int ScanPort = 47824;
 
     private TcpListener? _listener;
+    private UdpClient? _scanListener;
     private CancellationTokenSource? _cts;
     private Process? _scrcpy;
 
@@ -192,6 +194,7 @@ public sealed class PhoneLink : IDisposable
         _listener.Start();
         _cts = new CancellationTokenSource();
         _ = ServeLoop(_cts.Token);
+        StartScanResponder(_cts.Token);
         Log?.Invoke($"Touchpad HP aktif: buka {TouchpadUrl()} di browser HP.");
     }
 
@@ -200,6 +203,54 @@ public sealed class PhoneLink : IDisposable
         _cts?.Cancel();
         try { _listener?.Stop(); } catch { /* already stopped */ }
         _listener = null;
+        try { _scanListener?.Dispose(); } catch { /* already stopped */ }
+        _scanListener = null;
+    }
+
+    // APK "Scan PC di WiFi": phone broadcasts GADLINK_SCAN on UDP 47824,
+    // we reply unicast with PC name + LAN IP + touchpad port so the user
+    // never types an IP. The token is deliberately NOT in the reply;
+    // it is still read once from the HP menu and saved on the phone.
+    private void StartScanResponder(CancellationToken token)
+    {
+        try
+        {
+            _scanListener = new UdpClient(ScanPort);
+        }
+        catch (SocketException ex)
+        {
+            Log?.Invoke($"Scan PC tidak aktif (port UDP {ScanPort}): {ex.Message}");
+            _scanListener = null;
+            return;
+        }
+        _ = ScanLoop(_scanListener, token);
+    }
+
+    private async Task ScanLoop(UdpClient udp, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            UdpReceiveResult result;
+            try
+            {
+                result = await udp.ReceiveAsync(token);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (SocketException) { break; }
+            catch (ObjectDisposedException) { break; }
+            var payload = Encoding.ASCII.GetString(result.Buffer).Trim();
+            if (payload != "GADLINK_SCAN") continue;
+            var ip = LocalLanIp() ?? "127.0.0.1";
+            var name = Environment.MachineName.Replace("|", " ");
+            var reply = Encoding.UTF8.GetBytes(
+                $"GADLINK_PC|{name}|{ip}|{TouchpadPort}");
+            try
+            {
+                await udp.SendAsync(reply, result.RemoteEndPoint, token);
+                Log?.Invoke($"Scan PC dibalas ke {result.RemoteEndPoint.Address} ({name} {ip}).");
+            }
+            catch { /* phone went away */ }
+        }
     }
 
     private async Task ServeLoop(CancellationToken token)
