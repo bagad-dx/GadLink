@@ -239,12 +239,14 @@ public sealed class MainForm : Form
         _sidebarDot.Font = new Font("Segoe UI", 9f);
         _sidebarDot.ForeColor = Theme.Muted;
         _sidebarDot.Location = new Point(22, 646);
-        _sidebarDot.Size = new Size(18, 22);
+        _sidebarDot.Size = new Size(18, 24);
+        _sidebarDot.AutoSize = false;
         _sidebarDot.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
         _sidebarDot.BackColor = Theme.Sidebar;
         sidebar.Controls.Add(_sidebarDot);
         _sidebarStatus.Location = new Point(42, 646);
-        _sidebarStatus.Size = new Size(162, 44);
+        _sidebarStatus.Size = new Size(162, 46);
+        _sidebarStatus.AutoSize = false;
         _sidebarStatus.ForeColor = Theme.Muted;
         _sidebarStatus.Font = new Font("Segoe UI", 9.5f);
         _sidebarStatus.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
@@ -256,29 +258,33 @@ public sealed class MainForm : Form
             "Satu mouse dan keyboard untuk dua device."));
 
         // Status card: connection line, who-controls-whom line, two monitors.
-        var statusCard = Card(0, 86, 720, 352);
+        var statusCard = Card(0, 86, 720, 360);
         _statusDot.Text = "\u25cf";
         _statusDot.Font = new Font("Segoe UI", 11f);
         _statusDot.ForeColor = Theme.Muted;
         _statusDot.Location = new Point(28, 24);
-        _statusDot.Size = new Size(22, 28);
+        _statusDot.Size = new Size(22, 30);
+        _statusDot.AutoSize = false;
         _statusDot.BackColor = Theme.Card;
         statusCard.Controls.Add(_statusDot);
         _status.Location = new Point(54, 20);
-        _status.Size = new Size(430, 32);
+        _status.Size = new Size(430, 34);
+        _status.AutoSize = false;
         _status.Font = new Font("Segoe UI", 13.5f, FontStyle.Bold);
         _status.ForeColor = Theme.Text;
         _status.BackColor = Theme.Card;
         statusCard.Controls.Add(_status);
         _cursorWhere.Location = new Point(492, 26);
-        _cursorWhere.Size = new Size(200, 26);
+        _cursorWhere.Size = new Size(200, 28);
+        _cursorWhere.AutoSize = false;
         _cursorWhere.Font = new Font("Segoe UI", 10f);
         _cursorWhere.ForeColor = Theme.Muted;
         _cursorWhere.TextAlign = ContentAlignment.TopRight;
         _cursorWhere.BackColor = Theme.Card;
         statusCard.Controls.Add(_cursorWhere);
         _controlStatus.Location = new Point(54, 56);
-        _controlStatus.Size = new Size(638, 26);
+        _controlStatus.Size = new Size(638, 28);
+        _controlStatus.AutoSize = false;
         _controlStatus.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
         _controlStatus.ForeColor = Theme.Muted;
         _controlStatus.BackColor = Theme.Card;
@@ -290,14 +296,16 @@ public sealed class MainForm : Form
 
         statusCard.Controls.Add(CenteredLabel("PC ini", 52, 258, 230, 11f, true, Theme.Text));
         _thisDeviceName.Location = new Point(52, 284);
-        _thisDeviceName.Size = new Size(230, 24);
+        _thisDeviceName.Size = new Size(230, 26);
+        _thisDeviceName.AutoSize = false;
         _thisDeviceName.Font = new Font("Segoe UI", 9.5f);
         _thisDeviceName.ForeColor = Theme.Muted;
         _thisDeviceName.TextAlign = ContentAlignment.TopCenter;
         _thisDeviceName.BackColor = Theme.Card;
         statusCard.Controls.Add(_thisDeviceName);
         _thisDeviceRole.Location = new Point(52, 308);
-        _thisDeviceRole.Size = new Size(230, 24);
+        _thisDeviceRole.Size = new Size(230, 26);
+        _thisDeviceRole.AutoSize = false;
         _thisDeviceRole.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
         _thisDeviceRole.ForeColor = Theme.Accent;
         _thisDeviceRole.TextAlign = ContentAlignment.TopCenter;
@@ -305,14 +313,16 @@ public sealed class MainForm : Form
         statusCard.Controls.Add(_thisDeviceRole);
 
         _peerDeviceName.Location = new Point(438, 258);
-        _peerDeviceName.Size = new Size(230, 26);
+        _peerDeviceName.Size = new Size(230, 28);
+        _peerDeviceName.AutoSize = false;
         _peerDeviceName.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
         _peerDeviceName.ForeColor = Theme.Text;
         _peerDeviceName.TextAlign = ContentAlignment.TopCenter;
         _peerDeviceName.BackColor = Theme.Card;
         statusCard.Controls.Add(_peerDeviceName);
         _peerDeviceInfo.Location = new Point(438, 284);
-        _peerDeviceInfo.Size = new Size(230, 44);
+        _peerDeviceInfo.Size = new Size(230, 46);
+        _peerDeviceInfo.AutoSize = false;
         _peerDeviceInfo.Font = new Font("Segoe UI", 9.5f);
         _peerDeviceInfo.ForeColor = Theme.Muted;
         _peerDeviceInfo.TextAlign = ContentAlignment.TopCenter;
@@ -321,10 +331,11 @@ public sealed class MainForm : Form
         computersPage.Controls.Add(statusCard);
 
         // Peer position card.
-        var positionCard = Card(0, 454, 720, 140);
+        var positionCard = Card(0, 462, 720, 140);
         positionCard.Controls.Add(CardTitle("Posisi pasangan", 28, 20));
         _positionHint.Location = new Point(28, 50);
-        _positionHint.Size = new Size(664, 24);
+        _positionHint.Size = new Size(664, 26);
+        _positionHint.AutoSize = false;
         _positionHint.Font = new Font("Segoe UI", 9.5f);
         _positionHint.ForeColor = Theme.Muted;
         _positionHint.BackColor = Theme.Card;
@@ -345,7 +356,7 @@ public sealed class MainForm : Form
         computersPage.Controls.Add(positionCard);
 
         // Connect card (left) + allow-control card (right)
-        var connectCard = Card(0, 610, 352, 238);
+        var connectCard = Card(0, 618, 352, 246);
         connectCard.Controls.Add(CardTitle("Sambungkan ke PC lain", 24, 18));
         connectCard.Controls.Add(SmallLabel("IP PC tujuan", 24, 56));
         StyleInput(_peerIp, 24, 78, 304);
@@ -359,18 +370,20 @@ public sealed class MainForm : Form
         connectCard.Controls.Add(_disconnectButton);
         computersPage.Controls.Add(connectCard);
 
-        var allowCard = Card(368, 610, 352, 238);
+        var allowCard = Card(368, 618, 352, 246);
         allowCard.Controls.Add(CardTitle("PC ini dikendalikan", 24, 18));
         _allowControl.Text = "Izinkan PC lain mengendalikan PC ini";
         _allowControl.Location = new Point(24, 56);
-        _allowControl.Size = new Size(312, 28);
+        _allowControl.Size = new Size(312, 30);
+        _allowControl.AutoSize = false;
         _allowControl.BackColor = Theme.Card;
         allowCard.Controls.Add(_allowControl);
         allowCard.Controls.Add(SmallLabel("Kode pairing untuk PC pengendali", 24, 98));
         _pairingCode.Font = new Font("Consolas", 30f, FontStyle.Bold);
         _pairingCode.ForeColor = Theme.Accent;
         _pairingCode.Location = new Point(22, 120);
-        _pairingCode.Size = new Size(190, 48);
+        _pairingCode.Size = new Size(190, 52);
+        _pairingCode.AutoSize = false;
         _pairingCode.BackColor = Theme.Card;
         allowCard.Controls.Add(_pairingCode);
         var newCode = new RoundedButton();
@@ -387,7 +400,7 @@ public sealed class MainForm : Form
         mutualPage.Controls.Add(PageTitle("Saling Kendali",
             "Dua device bisa saling mengendalikan."));
 
-        var mutualToggleCard = Card(0, 86, 720, 186);
+        var mutualToggleCard = Card(0, 86, 720, 198);
         mutualToggleCard.Controls.Add(CardTitle("Aktifkan saling kendali", 28, 24));
         mutualToggleCard.Controls.Add(Hint(
             "Harus menyala di kedua device.", 28, 54, 520));
@@ -396,14 +409,16 @@ public sealed class MainForm : Form
         _mutualControl.Size = new Size(56, 28);
         _mutualControl.BackColor = Theme.Card;
         mutualToggleCard.Controls.Add(_mutualControl);
-        _mutualThisState.Location = new Point(28, 92);
-        _mutualThisState.Size = new Size(320, 26);
+        _mutualThisState.Location = new Point(28, 90);
+        _mutualThisState.Size = new Size(320, 30);
+        _mutualThisState.AutoSize = false;
         _mutualThisState.Font = new Font("Segoe UI", 10f);
         _mutualThisState.ForeColor = Theme.Muted;
         _mutualThisState.BackColor = Theme.Card;
         mutualToggleCard.Controls.Add(_mutualThisState);
-        _mutualPeerState.Location = new Point(368, 92);
-        _mutualPeerState.Size = new Size(324, 26);
+        _mutualPeerState.Location = new Point(368, 90);
+        _mutualPeerState.Size = new Size(324, 30);
+        _mutualPeerState.AutoSize = false;
         _mutualPeerState.Font = new Font("Segoe UI", 10f);
         _mutualPeerState.ForeColor = Theme.Muted;
         _mutualPeerState.BackColor = Theme.Card;
@@ -411,21 +426,23 @@ public sealed class MainForm : Form
         mutualToggleCard.Controls.Add(Hint(
             "Nyala di dua-duanya: kursor boleh menyeberang dua arah lewat tepi layar. " +
             "Mati: tidak ada yang menyeberang, kendali yang sedang jalan dilepaskan.",
-            28, 126, 664));
+            28, 128, 664));
         mutualPage.Controls.Add(mutualToggleCard);
 
-        var mutualCard = Card(0, 288, 720, 300);
+        var mutualCard = Card(0, 300, 720, 312);
         _mutualStatus.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
         _mutualStatus.ForeColor = Theme.Text;
         _mutualStatus.Location = new Point(28, 48);
-        _mutualStatus.Size = new Size(664, 40);
+        _mutualStatus.Size = new Size(664, 44);
+        _mutualStatus.AutoSize = false;
         _mutualStatus.TextAlign = ContentAlignment.TopCenter;
         _mutualStatus.BackColor = Theme.Card;
         mutualCard.Controls.Add(_mutualStatus);
         _mutualDetail.Font = new Font("Segoe UI", 10.5f);
         _mutualDetail.ForeColor = Theme.Muted;
         _mutualDetail.Location = new Point(58, 96);
-        _mutualDetail.Size = new Size(604, 52);
+        _mutualDetail.Size = new Size(604, 56);
+        _mutualDetail.AutoSize = false;
         _mutualDetail.TextAlign = ContentAlignment.TopCenter;
         _mutualDetail.BackColor = Theme.Card;
         mutualCard.Controls.Add(_mutualDetail);
@@ -452,7 +469,8 @@ public sealed class MainForm : Form
         var touchCard = Card(0, 86, 720, 262);
         touchCard.Controls.Add(CardTitle("HP mengendalikan PC", 28, 22));
         _touchpadState.Location = new Point(28, 54);
-        _touchpadState.Size = new Size(420, 26);
+        _touchpadState.Size = new Size(640, 28);
+        _touchpadState.AutoSize = false;
         _touchpadState.Font = new Font("Segoe UI", 10f);
         _touchpadState.ForeColor = Theme.Muted;
         _touchpadState.BackColor = Theme.Card;
@@ -472,7 +490,8 @@ public sealed class MainForm : Form
         _touchpadUrl.Font = new Font("Consolas", 11f, FontStyle.Bold);
         _touchpadUrl.ForeColor = Theme.Text;
         _touchpadUrl.Location = new Point(16, 14);
-        _touchpadUrl.Size = new Size(412, 26);
+        _touchpadUrl.Size = new Size(412, 28);
+        _touchpadUrl.AutoSize = false;
         _touchpadUrl.BackColor = Theme.Bg;
         monoBox.Controls.Add(_touchpadUrl);
         touchCard.Controls.Add(monoBox);
@@ -482,8 +501,9 @@ public sealed class MainForm : Form
         var sharedFileLabel = new Label
         {
             Text = "Belum ada file dipilih. Di APK HP tekan Unduh file dari PC.",
-            Location = new Point(244, 200),
-            Size = new Size(448, 28),
+            Location = new Point(244, 198),
+            AutoSize = false,
+            Size = new Size(448, 44),
             ForeColor = Theme.Muted,
             BackColor = Theme.Card,
         };
@@ -508,7 +528,7 @@ public sealed class MainForm : Form
         phonePage.Controls.Add(touchCard);
 
         // This PC controls the phone (mirror).
-        var mirrorCard = Card(0, 364, 720, 300);
+        var mirrorCard = Card(0, 364, 720, 312);
         mirrorCard.Controls.Add(CardTitle("PC mengendalikan HP", 28, 22));
         mirrorCard.Controls.Add(Hint(
             "Mirror layar HP, kendalikan dengan mouse dan keyboard. Sambungkan HP lewat USB, " +
@@ -551,7 +571,7 @@ public sealed class MainForm : Form
         // ---------------- page: Perangkat ----------------
         devicesPage.Controls.Add(PageTitle("Perangkat",
             "Cari GadLink di jaringan lokal, dan kelola perangkat yang sudah dipercaya."));
-        var discoverCard = Card(0, 86, 720, 220);
+        var discoverCard = Card(0, 86, 720, 232);
         discoverCard.Controls.Add(CardTitle("Ditemukan di jaringan", 28, 20));
         StyleList(_discovered, 28, 58, 492, 104);
         discoverCard.Controls.Add(_discovered);
@@ -575,7 +595,7 @@ public sealed class MainForm : Form
                 _peerIp.Text = item.Split('—').Last().Trim();
         };
 
-        var trustedCard = Card(0, 322, 720, 220);
+        var trustedCard = Card(0, 334, 720, 232);
         trustedCard.Controls.Add(CardTitle("Perangkat terpercaya", 28, 20));
         StyleList(_trusted, 28, 58, 492, 104);
         trustedCard.Controls.Add(_trusted);
@@ -598,18 +618,27 @@ public sealed class MainForm : Form
         settingsCard.Controls.Add(_deviceName);
         _autoConnect.Text = "Sambung otomatis ke perangkat terpercaya";
         _autoConnect.Location = new Point(28, 98);
-        _autoConnect.Size = new Size(430, 28);
+        _autoConnect.Size = new Size(430, 30);
+        _autoConnect.AutoSize = false;
         _autoConnect.BackColor = Theme.Card;
         settingsCard.Controls.Add(_autoConnect);
         _startWithWindows.Text = "Jalankan GadLink saat Windows menyala";
         _startWithWindows.Location = new Point(28, 138);
-        _startWithWindows.Size = new Size(430, 28);
+        _startWithWindows.Size = new Size(430, 30);
+        _startWithWindows.AutoSize = false;
         _startWithWindows.BackColor = Theme.Card;
         settingsCard.Controls.Add(_startWithWindows);
-        settingsCard.Controls.Add(Hint(
-            "Hotkey kursor kembali: Ctrl+Alt+Esc atau Scroll Lock. " +
-            "Tombol X menyembunyikan GadLink ke system tray; keluar lewat klik kanan ikon tray.",
-            472, 98, 220));
+        settingsCard.Controls.Add(new Label
+        {
+            Text = "Hotkey kursor kembali: Ctrl+Alt+Esc atau Scroll Lock. " +
+                   "Tombol X menyembunyikan GadLink ke system tray; keluar lewat klik kanan ikon tray.",
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Theme.Muted,
+            Location = new Point(472, 44),
+            AutoSize = false,
+            Size = new Size(220, 120),
+            BackColor = Theme.Card,
+        });
         settingsCard.Controls.Add(SmallLabel("Tema tampilan", 28, 184));
         var themeOptions = new[]
         {
@@ -720,7 +749,8 @@ public sealed class MainForm : Form
             Font = new Font("Segoe UI", 10.5f),
             ForeColor = Theme.Muted,
             Location = new Point(2, 48),
-            Size = new Size(716, 26),
+            AutoSize = false,
+            Size = new Size(716, 28),
             BackColor = Theme.Bg,
         });
         return panel;
@@ -761,6 +791,7 @@ public sealed class MainForm : Form
         Font = new Font("Segoe UI", 9f),
         ForeColor = Theme.Muted,
         Location = new Point(x, y),
+        AutoSize = false,
         Size = new Size(width, 52),
         BackColor = Theme.Card,
     };
@@ -772,7 +803,8 @@ public sealed class MainForm : Form
         Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
         ForeColor = color,
         Location = new Point(x, y),
-        Size = new Size(width, 26),
+        AutoSize = false,
+        Size = new Size(width, 28),
         TextAlign = ContentAlignment.TopCenter,
         BackColor = Theme.Card,
     };
